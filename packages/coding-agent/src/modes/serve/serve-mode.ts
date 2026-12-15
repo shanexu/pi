@@ -8,6 +8,7 @@ import { getAgentDir, VERSION } from "../../config.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { defaultBlobStore } from "../../core/blob-store.ts";
 import { writeRawStdout } from "../../core/output-guard.ts";
+import { getToolPath } from "../../utils/tools-manager.ts";
 import { SessionServer } from "./session-server.ts";
 import { startSocketServer } from "./socket-transport.ts";
 
@@ -49,7 +50,7 @@ export async function runServerAttachedClient(
 		},
 	});
 	try {
-		return await runAttachedClient({ socketPath, cwd: options.cwd });
+		return await runAttachedClient({ socketPath, cwd: options.cwd, fdPath: getToolPath("fd") });
 	} finally {
 		await server.dispose();
 		await socketServer.close();

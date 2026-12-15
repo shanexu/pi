@@ -10,6 +10,7 @@ export interface ClientEditorHandlers {
 	onPrompt: (text: string) => void;
 	onAbort: () => void;
 	onDetach: () => void;
+	onPasteImage: () => void;
 }
 
 const DETACH_AFTER_SECOND_ESCAPE_MS = 600;
@@ -46,6 +47,10 @@ export class ClientEditor extends Editor {
 				return;
 			}
 			this.lastEscapeAt = now;
+			return;
+		}
+		if (this.keybindings.matches(data, "app.clipboard.pasteImage")) {
+			this.handlers.onPasteImage();
 			return;
 		}
 		if (this.keybindings.matches(data, "app.exit") && this.getText().length === 0) {

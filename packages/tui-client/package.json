@@ -50,6 +50,36 @@
 			"source": "./src/wsl.ts",
 			"types": "./dist/wsl.d.ts",
 			"import": "./dist/wsl.js"
+		},
+		"./clipboard": {
+			"source": "./src/clipboard.ts",
+			"types": "./dist/clipboard.d.ts",
+			"import": "./dist/clipboard.js"
+		},
+		"./clipboard-image": {
+			"source": "./src/clipboard-image.ts",
+			"types": "./dist/clipboard-image.d.ts",
+			"import": "./dist/clipboard-image.js"
+		},
+		"./photon": {
+			"source": "./src/photon.ts",
+			"types": "./dist/photon.d.ts",
+			"import": "./dist/photon.js"
+		},
+		"./clipboard-command": {
+			"source": "./src/clipboard-command.ts",
+			"types": "./dist/clipboard-command.d.ts",
+			"import": "./dist/clipboard-command.js"
+		},
+		"./commands": {
+			"source": "./src/commands/index.ts",
+			"types": "./dist/commands/index.d.ts",
+			"import": "./dist/commands/index.js"
+		},
+		"./mime": {
+			"source": "./src/mime.ts",
+			"types": "./dist/mime.d.ts",
+			"import": "./dist/mime.js"
 		}
 	},
 	"sideEffects": false,
@@ -68,6 +98,7 @@
 		"@earendil-works/pi-ai": "1.10.0",
 		"@earendil-works/pi-protocol": "1.10.0",
 		"@earendil-works/pi-tui": "1.10.0",
+		"@silvia-odwyer/photon-node": "0.3.4",
 		"chalk": "6.0.0",
 		"diff": "8.0.4",
 		"highlight.js": "10.7.3",

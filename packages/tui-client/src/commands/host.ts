@@ -1,0 +1,18 @@
+/**
+ * What the command layer needs from the attach loop: protocol calls, the session's own command names, the
+ * clipboard, and detach.
+ */
+import type { Command } from "@earendil-works/pi-protocol";
+
+export interface CommandHost {
+	/** Sends a command and resolves with its data; rejects when the session reports failure. */
+	call(command: Command): Promise<unknown>;
+	/** Sends a command whose answer nobody waits for. */
+	send(command: Command): void;
+	/** Names of commands the session offers beyond the client's built-ins (extension, prompt, skill). */
+	sessionCommands(): ReadonlySet<string>;
+	/** Copies text to the terminal clipboard; false when no clipboard was reachable. */
+	copyText(text: string): Promise<boolean>;
+	/** Ends this attach; the session server keeps running. */
+	detach(): void;
+}

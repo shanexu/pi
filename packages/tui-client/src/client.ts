@@ -5,6 +5,7 @@ import { createConnection, type Socket } from "node:net";
 import type {
 	Command,
 	ExtensionUIResponse,
+	ResponseRecord,
 	ServerByeRecord,
 	ServerRecord,
 	SessionState,
@@ -16,6 +17,13 @@ import { applyServerRecord, type RenderState, stateFromSnapshot } from "./state.
 export interface ClientIdentity {
 	name: string;
 	version: string;
+}
+
+/** How long a `request` waits for the server's response before giving up. */
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+export interface RequestOptions {
+	timeoutMs?: number;
 }
 
 export interface AttachClientOptions {
@@ -48,6 +56,14 @@ export class AttachClient {
 	private closeReason?: AttachClose;
 	private notified = false;
 	private commandCount = 0;
+	private readonly pendingRequests = new Map<
+		string,
+		{
+			resolve: (record: ResponseRecord) => void;
+			reject: (error: Error) => void;
+			timer: ReturnType<typeof setTimeout>;
+		}
+	>();
 
 	constructor(options: AttachClientOptions) {
 		this.options = options;
@@ -84,6 +100,23 @@ export class AttachClient {
 	/** Sends one command; the id is echoed in the response record. */
 	send(command: Command, id = `c${++this.commandCount}`): void {
 		this.write({ type: "command", id, command });
+	}
+
+	/**
+	 * Sends one command and resolves with the server's response for it. A failed command still resolves, with
+	 * `success: false`; only a lost connection or a timeout rejects.
+	 */
+	request(command: Command, options: RequestOptions = {}): Promise<ResponseRecord> {
+		const id = `r${++this.commandCount}`;
+		const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+		return new Promise<ResponseRecord>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.pendingRequests.delete(id);
+				reject(new Error(`no response to ${command.type} after ${timeoutMs}ms`));
+			}, timeoutMs);
+			this.pendingRequests.set(id, { resolve, reject, timer });
+			this.write({ type: "command", id, command });
+		});
 	}
 
 	/** Answers an extension UI request; an absent response revokes an earlier answer. */
@@ -138,6 +171,14 @@ export class AttachClient {
 	}
 
 	private handle(record: ServerRecord, resolve: (state: RenderState) => void, reject: (error: Error) => void): void {
+		if (record.type === "response") {
+			const pending = this.pendingRequests.get(record.id);
+			if (pending !== undefined) {
+				clearTimeout(pending.timer);
+				this.pendingRequests.delete(record.id);
+				pending.resolve(record);
+			}
+		}
 		if (this.state === undefined && record.type === "bye") {
 			const reason = record.message ? `${record.reason}: ${record.message}` : record.reason;
 			const error = new Error(`the server refused the attach (${reason})`);
@@ -213,6 +254,12 @@ export class AttachClient {
 	/** Settles every close listener once, with the first reason seen. */
 	private finish(close: AttachClose): void {
 		this.closeReason ??= close;
+		const reason = close.error ?? new Error(`the server closed the connection (${close.bye?.reason ?? "unknown"})`);
+		for (const pending of this.pendingRequests.values()) {
+			clearTimeout(pending.timer);
+			pending.reject(reason);
+		}
+		this.pendingRequests.clear();
 		if (this.notified) {
 			return;
 		}

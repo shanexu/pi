@@ -106,6 +106,52 @@ describe("attached client parity", () => {
 		abort.abort();
 		await expect(exiting).resolves.toBe(0);
 	});
+
+	it("answers /help and rejects an unknown command without asking the model", async () => {
+		const harness = await createHarness({});
+		cleanups.push(() => harness.cleanup());
+
+		const dir = mkdtempSync(join(tmpdir(), "pi-parity-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const socketPath = join(dir, "session.sock");
+		const server = new SessionServer({
+			runtimeHost: runtimeOf(harness),
+			server: { name: "pi", version: "test" },
+			blobs: new BlobStore(join(dir, "blobs")),
+		});
+		const socketServer = await startSocketServer({
+			socketPath,
+			onConnection: (connection) => {
+				server.attach(connection);
+				return (line) => server.receive(line);
+			},
+		});
+		cleanups.push(() => socketServer.close());
+		cleanups.push(() => server.dispose());
+
+		const terminal = new VirtualTerminal(120, 40);
+		const abort = new AbortController();
+		const exiting = runAttachedClient({
+			socketPath,
+			cwd: "/tmp",
+			terminal,
+			signal: abort.signal,
+			client: { name: "parity", version: "0" },
+		});
+
+		await waitFor(() => transcript(terminal).includes("idle"));
+		terminal.sendInput("/help");
+		terminal.sendInput("\r");
+		await waitFor(() => transcript(terminal).includes("not in the attached client yet"));
+		terminal.sendInput("/nope");
+		terminal.sendInput("\r");
+		await waitFor(() => transcript(terminal).includes("unknown command /nope"));
+		expect(transcript(terminal)).toContain("/model");
+		expect(harness.getPendingResponseCount()).toBe(0);
+
+		abort.abort();
+		await expect(exiting).resolves.toBe(0);
+	});
 });
 
 /** Everything written to the screen, including lines scrolled out of the viewport. */

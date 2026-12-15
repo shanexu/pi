@@ -3,10 +3,20 @@
  * code that says why the attachment ended.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
 import type { Component, Terminal } from "@earendil-works/pi-tui";
-import { Container, ProcessTerminal, Spacer, Text, TuiMainScreen } from "@earendil-works/pi-tui";
+import {
+	CombinedAutocompleteProvider,
+	Container,
+	ProcessTerminal,
+	Spacer,
+	Text,
+	TuiMainScreen,
+} from "@earendil-works/pi-tui";
 import { AttachClient, type ClientIdentity } from "./client.ts";
+import { copyToClipboard, readClipboardText } from "./clipboard.ts";
+import { readClipboardImage } from "./clipboard-image.ts";
+import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "./commands/index.ts";
 import { AssistantMessageComponent } from "./components/assistant-message.ts";
 import { UserMessageComponent } from "./components/user-message.ts";
 import { ClientEditor } from "./editor.ts";
@@ -21,6 +31,8 @@ export interface RunAttachedClientOptions {
 	client?: ClientIdentity;
 	/** A terminal the caller owns, such as one that captures output in tests. */
 	terminal?: Terminal;
+	/** The `fd` binary that backs `@` completion; absent when the launcher found none. */
+	fdPath?: string | null;
 	signal?: AbortSignal;
 }
 
@@ -51,8 +63,19 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	const widgetsAbove = new Container();
 	const widgetsBelow = new Container();
 	const status = new Text("");
+	const sessionCommands = new Set<string>();
+	const pendingImages: ImageContent[] = [];
+	const addNote = (text: string): void => {
+		transcript.addChild(new Text(theme.fg("muted", text)));
+		tui.requestRender();
+	};
 	const editor = new ClientEditor(tui, {
-		onPrompt: (text) => client.send({ type: "prompt", message: text }),
+		onPrompt: (text) => {
+			void handleSubmission(text);
+		},
+		onPasteImage: () => {
+			void pasteImageFromClipboard();
+		},
 		onAbort: () => client.send({ type: "abort" }),
 		onDetach: () => {
 			client.close();
@@ -72,6 +95,29 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 
 	const statusRows = new Map<string, Text>();
 	const widgetRows = new Map<string, { text: Text; placement: "aboveEditor" | "belowEditor" }>();
+	const host: CommandHost = {
+		call: async (command) => {
+			const response = await client.request(command);
+			if (!response.success) {
+				throw new Error(response.error ?? `${command.type} failed`);
+			}
+			return response.data;
+		},
+		send: (command) => client.send(command),
+		sessionCommands: () => sessionCommands,
+		copyText: async (text) => {
+			try {
+				await copyToClipboard(text);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+		detach: () => {
+			client.close();
+			finish?.();
+		},
+	};
 	const slots = {
 		setStatus: (key: string, text: string | undefined) => {
 			if (text === undefined) {
@@ -122,6 +168,68 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		},
 		setEditorText: (text: string) => editor.setText(text),
 	};
+	/** Sends a submission through the command layer; only prompts reach the session as prompts. */
+	async function handleSubmission(text: string): Promise<void> {
+		editor.addToHistory(text);
+		const outcome = await executeCommand(parseCommandInput(text), host);
+		if (outcome.kind === "prompt") {
+			const images = pendingImages.splice(0, pendingImages.length);
+			client.send({ type: "prompt", message: outcome.text, ...(images.length > 0 ? { images } : {}) });
+			return;
+		}
+		if (outcome.kind === "detach") {
+			host.detach();
+			return;
+		}
+		if (outcome.text !== undefined) {
+			addNote(outcome.text);
+		}
+	}
+
+	/** Ctrl+V: an image joins the next prompt, plain text lands in the editor. */
+	async function pasteImageFromClipboard(): Promise<void> {
+		const image = await readClipboardImage();
+		if (image === null) {
+			const text = await readClipboardText();
+			if (text !== null && text.length > 0) {
+				editor.insertTextAtCursor(text);
+				tui.requestRender();
+			}
+			return;
+		}
+		pendingImages.push({
+			type: "image",
+			data: Buffer.from(image.bytes).toString("base64"),
+			mimeType: image.mimeType,
+		});
+		editor.insertTextAtCursor(`[Image #${pendingImages.length}] `);
+		tui.requestRender();
+	}
+
+	/** Reads the session's own commands and gives the editor completion for them and the built-ins. */
+	async function primeCompletion(): Promise<void> {
+		let commands: Array<{ name: string; description?: string; argumentHint?: string }> = [];
+		try {
+			commands = readSessionCommands(await host.call({ type: "get_commands" }));
+		} catch {
+			// A session that cannot list commands still completes the client's built-ins.
+		}
+		for (const command of commands) {
+			sessionCommands.add(command.name);
+		}
+		const builtins = CLIENT_SLASH_COMMANDS.filter((command) => command.supported).map((command) => ({
+			name: command.name,
+			description: command.description,
+			...(command.argumentHint === undefined ? {} : { argumentHint: command.argumentHint }),
+		}));
+		const provider = new CombinedAutocompleteProvider(
+			[...builtins, ...commands],
+			client.current?.session.session.cwd ?? options.cwd,
+			options.fdPath ?? null,
+		);
+		editor.setAutocompleteProvider(provider);
+	}
+
 	const view = new TranscriptView(transcript);
 	client.onState((next) => {
 		view.update(next);
@@ -177,6 +285,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		return message.includes("refused the attach") ? EXIT_BUSY : EXIT_FAILED;
 	}
 	tui.start();
+	await primeCompletion();
 	await ended;
 	tui.stop();
 	return exitCode;
@@ -273,6 +382,24 @@ class TranscriptView {
 		this.toolComponents.set(tool.toolCallId, component);
 		this.container.addChild(component);
 	}
+}
+
+// Response payloads are `unknown` on the wire; this reader is the client's trust boundary for the command list.
+function readSessionCommands(data: unknown): Array<{ name: string; description?: string }> {
+	if (typeof data !== "object" || data === null || !("commands" in data) || !Array.isArray(data.commands)) {
+		return [];
+	}
+	const commands: Array<{ name: string; description?: string }> = [];
+	for (const entry of data.commands) {
+		if (typeof entry !== "object" || entry === null || !("name" in entry) || typeof entry.name !== "string") {
+			continue;
+		}
+		commands.push({
+			name: entry.name,
+			...("description" in entry && typeof entry.description === "string" ? { description: entry.description } : {}),
+		});
+	}
+	return commands;
 }
 
 /** The component for one persisted message, or nothing when the entry has no visible body. */

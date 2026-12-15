@@ -1,0 +1,182 @@
+/**
+ * The command layer: parsing, dispatch to protocol calls, and the routes that must never reach the model.
+ */
+
+import type { Command } from "@earendil-works/pi-protocol";
+import { describe, expect, it } from "vitest";
+import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "../src/commands/index.ts";
+
+interface FakeHost extends CommandHost {
+	calls: Command[];
+	sent: Command[];
+	copied: string[];
+	detached: boolean;
+}
+
+/** A host that records what the command layer asked for and answers from `data`. */
+function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): FakeHost {
+	const calls: Command[] = [];
+	const sent: Command[] = [];
+	const host: FakeHost = {
+		calls,
+		sent,
+		copied: [],
+		detached: false,
+		call: async (command) => {
+			calls.push(command);
+			if (data[command.type] === "fail") {
+				throw new Error("the session said no");
+			}
+			return data[command.type];
+		},
+		send: (command) => {
+			sent.push(command);
+		},
+		sessionCommands: () => new Set(commands),
+		copyText: async (text) => {
+			host.copied.push(text);
+			return true;
+		},
+		detach: () => {
+			host.detached = true;
+		},
+	};
+	return host;
+}
+
+describe("parseCommandInput", () => {
+	it("splits a slash command and its arguments", () => {
+		expect(parseCommandInput("/model mify/deepseek-flash")).toEqual({
+			kind: "slash",
+			name: "model",
+			args: "mify/deepseek-flash",
+		});
+	});
+
+	it("keeps plain text as a prompt", () => {
+		expect(parseCommandInput("hello /model")).toEqual({ kind: "prompt", text: "hello /model" });
+	});
+
+	it("reads both bash forms", () => {
+		expect(parseCommandInput("!ls -la")).toEqual({ kind: "bash", command: "ls -la", excludesContext: false });
+		expect(parseCommandInput("!!ls -la")).toEqual({ kind: "bash", command: "ls -la", excludesContext: true });
+	});
+
+	it("treats blank input as empty", () => {
+		expect(parseCommandInput("   ")).toEqual({ kind: "empty" });
+	});
+});
+
+describe("executeCommand", () => {
+	it("sends plain text as a prompt", async () => {
+		const host = fakeHost();
+		await expect(executeCommand(parseCommandInput("hi"), host)).resolves.toEqual({ kind: "prompt", text: "hi" });
+	});
+
+	it("lists supported commands and names the rest", async () => {
+		const outcome = await executeCommand(parseCommandInput("/help"), fakeHost());
+		expect(outcome.kind).toBe("handled");
+		const text = outcome.kind === "handled" ? (outcome.text ?? "") : "";
+		expect(text).toContain("/model");
+		expect(text).toContain("Not in the attached client yet: /settings");
+	});
+
+	it("renders an unsupported built-in instead of prompting", async () => {
+		const host = fakeHost({}, ["settings"]);
+		const outcome = await executeCommand(parseCommandInput("/settings"), host);
+		expect(outcome.kind).toBe("handled");
+		expect(outcome.kind === "handled" ? outcome.text : "").toMatch(/not supported/);
+	});
+
+	it("renders an unknown command instead of prompting", async () => {
+		const outcome = await executeCommand(parseCommandInput("/nope"), fakeHost());
+		expect(outcome.kind === "handled");
+		expect(outcome.kind === "handled" ? outcome.text : "").toContain("Unknown command /nope");
+	});
+
+	it("passes a session command through as a prompt", async () => {
+		const outcome = await executeCommand(parseCommandInput("/skill:pdf out.pdf"), fakeHost({}, ["skill:pdf"]));
+		expect(outcome).toEqual({ kind: "prompt", text: "/skill:pdf out.pdf" });
+	});
+
+	it("switches to an exactly named model", async () => {
+		const host = fakeHost({
+			get_available_models: {
+				models: [
+					{ provider: "mify", id: "deepseek-flash" },
+					{ provider: "mify", id: "deepseek-pro" },
+				],
+			},
+		});
+		const outcome = await executeCommand(parseCommandInput("/model deepseek-flash"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Model: mify/deepseek-flash");
+		expect(host.calls.at(-1)).toEqual({ type: "set_model", provider: "mify", modelId: "deepseek-flash" });
+	});
+
+	it("refuses an ambiguous model reference without switching", async () => {
+		const host = fakeHost({
+			get_available_models: {
+				models: [
+					{ provider: "a", id: "deepseek-flash" },
+					{ provider: "b", id: "deepseek-flash" },
+				],
+			},
+		});
+		const outcome = await executeCommand(parseCommandInput("/model deepseek-flash"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toMatch(/Several models match/);
+		expect(host.calls.map((command) => command.type)).toEqual(["get_available_models"]);
+	});
+
+	it("rejects an unknown thinking level", async () => {
+		const host = fakeHost({ get_available_thinking_levels: { levels: ["off", "high"] } });
+		const outcome = await executeCommand(parseCommandInput("/thinking turbo"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toContain("Unknown thinking level turbo");
+		expect(host.sent).toHaveLength(0);
+	});
+
+	it("sets a known thinking level", async () => {
+		const host = fakeHost({ get_available_thinking_levels: { levels: ["off", "high"] } });
+		await executeCommand(parseCommandInput("/thinking high"), host);
+		expect(host.sent).toEqual([{ type: "set_thinking_level", level: "high" }]);
+	});
+
+	it("compacts with custom instructions", async () => {
+		const host = fakeHost({ compact: {} });
+		await executeCommand(parseCommandInput("/compact keep the API notes"), host);
+		expect(host.calls.at(-1)).toEqual({ type: "compact", customInstructions: "keep the API notes" });
+	});
+
+	it("runs bash through the session", async () => {
+		const host = fakeHost();
+		await executeCommand(parseCommandInput("!!ls"), host);
+		expect(host.sent).toEqual([{ type: "bash", command: "ls", excludeFromContext: true }]);
+	});
+
+	it("copies the last agent message", async () => {
+		const host = fakeHost({ get_last_assistant_text: { text: "pong" } });
+		const outcome = await executeCommand(parseCommandInput("/copy"), host);
+		expect(host.copied).toEqual(["pong"]);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Copied.");
+	});
+
+	it("reports a failed call without throwing", async () => {
+		const host = fakeHost({ get_state: "fail" });
+		const outcome = await executeCommand(parseCommandInput("/session"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Error: the session said no");
+	});
+
+	it("detaches on /quit", async () => {
+		const host = fakeHost();
+		await expect(executeCommand(parseCommandInput("/quit"), host)).resolves.toEqual({ kind: "detach" });
+		expect(host.detached).toBe(true);
+	});
+});
+
+describe("CLIENT_SLASH_COMMANDS", () => {
+	it("marks every command that dispatch handles as supported", () => {
+		const supported = new Set(CLIENT_SLASH_COMMANDS.filter((command) => command.supported).map((c) => c.name));
+		expect([...supported].sort()).toEqual(
+			["compact", "copy", "export", "help", "model", "name", "new", "quit", "session", "status", "thinking"].sort(),
+		);
+	});
+});
