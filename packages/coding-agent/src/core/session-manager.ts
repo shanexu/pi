@@ -31,6 +31,8 @@ import { createInterface } from "readline";
 import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.ts";
 import { normalizePath, pathsEqual, resolvePath } from "../utils/paths.ts";
+import { defaultBlobStore } from "./blob-store.ts";
+import { mapImages, mapMessageImages } from "./message-images.ts";
 import {
 	type BashExecutionMessage,
 	type CustomMessage,
@@ -671,7 +673,7 @@ export function loadEntriesFromFile(filePath: string): FileEntry[] {
 	}
 
 	if (pending) appendFileSync(resolvedFilePath, "\n");
-	return entries;
+	return entries.map((entry) => (entry.type === "session" ? entry : resolveEntry(entry)));
 }
 
 /**
@@ -985,6 +987,72 @@ async function listSessionsFromDir(
 	}
 }
 
+/** Applies `map` to a content value's image blocks, keeping identity when nothing changed. */
+function mapContentImages<T extends ContextEditableContent>(content: T, map: (block: ImageContent) => ImageContent): T {
+	if (typeof content === "string") return content;
+	let changed = false;
+	const blocks = content.map((block) => {
+		if (block.type !== "image") return block;
+		const next = map(block);
+		changed ||= next !== block;
+		return next;
+	});
+	// The cast holds by construction: image blocks stay image blocks, so the content kind is unchanged.
+	return (changed ? blocks : content) as T;
+}
+
+/** The file form of an entry: image blocks become refs, everything else is written as is. */
+function externalizeEntry(entry: SessionEntry): SessionEntry {
+	const blobs = defaultBlobStore();
+	switch (entry.type) {
+		case "message": {
+			const message = mapMessageImages(entry.message, (content) =>
+				mapImages(content, (block) => blobs.externalize(block)),
+			);
+			return message === entry.message ? entry : { ...entry, message };
+		}
+		case "custom_message": {
+			if (typeof entry.content === "string") return entry;
+			const content = mapImages(entry.content, (block) => blobs.externalize(block));
+			return content === entry.content ? entry : { ...entry, content };
+		}
+		case "context_edit": {
+			const replacement = entry.replacement;
+			if (!replacement || typeof replacement.content === "string") return entry;
+			const content = mapContentImages(replacement.content, (block) => blobs.externalize(block));
+			return content === replacement.content ? entry : { ...entry, replacement: { ...replacement, content } };
+		}
+		default:
+			return entry;
+	}
+}
+
+/** Load form of an entry: refs become base64 again, so the rest of the program sees plain images. */
+function resolveEntry(entry: SessionEntry): SessionEntry {
+	const blobs = defaultBlobStore();
+	switch (entry.type) {
+		case "message": {
+			const message = mapMessageImages(entry.message, (content) =>
+				mapImages(content, (block) => blobs.resolve(block)),
+			);
+			return message === entry.message ? entry : { ...entry, message };
+		}
+		case "custom_message": {
+			if (typeof entry.content === "string") return entry;
+			const content = mapImages(entry.content, (block) => blobs.resolve(block));
+			return content === entry.content ? entry : { ...entry, content };
+		}
+		case "context_edit": {
+			const replacement = entry.replacement;
+			if (!replacement || typeof replacement.content === "string") return entry;
+			const content = mapContentImages(replacement.content, (block) => blobs.resolve(block));
+			return content === replacement.content ? entry : { ...entry, replacement: { ...replacement, content } };
+		}
+		default:
+			return entry;
+	}
+}
+
 /**
  * Manages conversation sessions as append-only trees stored in JSONL files.
  *
@@ -1147,7 +1215,7 @@ export class SessionManager {
 		const fd = openSync(this.sessionFile, "w");
 		try {
 			for (const entry of this.fileEntries) {
-				writeFileSync(fd, `${JSON.stringify(entry)}\n`);
+				writeFileSync(fd, `${JSON.stringify(entry.type === "session" ? entry : externalizeEntry(entry))}\n`);
 			}
 		} finally {
 			closeSync(fd);
@@ -1206,14 +1274,14 @@ export class SessionManager {
 			const fd = openSync(this.sessionFile, "wx");
 			try {
 				for (const e of this.fileEntries) {
-					writeFileSync(fd, `${JSON.stringify(e)}\n`);
+					writeFileSync(fd, `${JSON.stringify(e.type === "session" ? e : externalizeEntry(e))}\n`);
 				}
 			} finally {
 				closeSync(fd);
 			}
 			this.flushed = true;
 		} else {
-			appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
+			appendFileSync(this.sessionFile, `${JSON.stringify(externalizeEntry(entry))}\n`);
 		}
 	}
 
@@ -1897,7 +1965,8 @@ export class SessionManager {
 			writeFileSync(fd, `${JSON.stringify(newHeader)}\n`);
 			for (const entry of sourceEntries) {
 				if (entry.type !== "session") {
-					writeFileSync(fd, `${JSON.stringify(entry)}\n`);
+					// Resolved entries carry base64 again; the fork's file stores references like its source.
+					writeFileSync(fd, `${JSON.stringify(externalizeEntry(entry))}\n`);
 				}
 			}
 		} finally {

@@ -23,6 +23,12 @@ export default mergeConfig(
 			alias: [
 				{ find: /^@earendil-works\/pi-ai$/, replacement: workspaceSourcePaths.aiIndex },
 				{ find: /^@earendil-works\/pi-agent-core$/, replacement: workspaceSourcePaths.agentIndex },
+				{ find: /^@earendil-works\/pi-protocol$/, replacement: workspaceSourcePaths.protocolIndex },
+				{ find: /^@earendil-works\/pi-tui-client$/, replacement: workspaceSourcePaths.tuiClientIndex },
+				{ find: /^@earendil-works\/pi-tui-client\/theme$/, replacement: workspaceSourcePaths.tuiClientTheme },
+				{ find: /^@earendil-works\/pi-tui-client\/theme-schema$/, replacement: workspaceSourcePaths.tuiClientThemeSchema },
+				{ find: /^@earendil-works\/pi-tui-client\/theme\/system-theme$/, replacement: workspaceSourcePaths.tuiClientSystemTheme },
+				{ find: /^@earendil-works\/pi-tui-client\/theme\/syntax-highlight$/, replacement: workspaceSourcePaths.tuiClientSyntaxHighlight },
 				{ find: /^@mariozechner\/pi-ai$/, replacement: workspaceSourcePaths.aiIndex },
 				{ find: /^@mariozechner\/pi-ai\/oauth$/, replacement: workspaceSourcePaths.aiOAuth },
 				{ find: /^@mariozechner\/pi-agent-core$/, replacement: workspaceSourcePaths.agentIndex },

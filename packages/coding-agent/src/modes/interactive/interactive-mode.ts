@@ -54,6 +54,7 @@ import {
 	type TuiMouseEventResult,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
+import { loadAllHighlightLanguages } from "@earendil-works/pi-tui-client/theme/syntax-highlight";
 import chalk from "chalk";
 import { spawn } from "child_process";
 import {
@@ -144,7 +145,6 @@ import { parseGitUrl } from "../../utils/git.ts";
 import { ensurePngTranscoder } from "../../utils/image-convert.ts";
 import { getCwdRelativePath, pathsEqual, resolvePath, shortenHomePath } from "../../utils/paths.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
-import { loadAllHighlightLanguages } from "../../utils/syntax-highlight.ts";
 import { stripBom } from "../../utils/text.ts";
 import { ensureTool, type ToolStatus } from "../../utils/tools-manager.ts";
 import { checkForNewPiVersion, type LatestPiRelease } from "../../utils/version-check.ts";
@@ -2065,8 +2065,9 @@ export class InteractiveMode {
 			}
 		}
 		for (const loadedTheme of themesResult.themes) {
-			if (loadedTheme.sourcePath && loadedTheme.sourceInfo) {
-				sourceInfos.set(loadedTheme.sourcePath, loadedTheme.sourceInfo);
+			const sourceInfo = loadedTheme.sourcePath ? themesResult.sourceInfos?.get(loadedTheme.sourcePath) : undefined;
+			if (loadedTheme.sourcePath && sourceInfo) {
+				sourceInfos.set(loadedTheme.sourcePath, sourceInfo);
 			}
 		}
 

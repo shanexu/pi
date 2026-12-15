@@ -175,6 +175,9 @@
 			"@earendil-works/pi-agent-core": [
 				"../../../packages/agent/src/index.ts"
 			],
+			"@earendil-works/pi-protocol": [
+				"../../../packages/protocol/src/index.ts"
+			],
 			"@earendil-works/pi-coding-agent": [
 				"../../../packages/coding-agent/src/index.ts"
 			],

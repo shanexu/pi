@@ -55,6 +55,11 @@ import type {
 	ProgramStatus,
 	TUI,
 } from "@earendil-works/pi-tui";
+import type {
+	MarkdownMessageType,
+	MarkdownTransformer,
+	WorkingIndicatorOptions,
+} from "@earendil-works/pi-tui-client/render/types";
 import type { Static, TSchema } from "typebox";
 import type { Theme } from "../../modes/interactive/theme/theme.ts";
 import type { BashResult } from "../bash-executor.ts";
@@ -143,12 +148,7 @@ export interface ExtensionWidgetOptions {
 export type TerminalInputHandler = (data: string) => { consume?: boolean; data?: string } | undefined;
 
 /** Working indicator configuration for the interactive streaming loader. */
-export interface WorkingIndicatorOptions {
-	/** Animation frames. Use an empty array to hide the indicator entirely. Custom frames are rendered verbatim. */
-	frames?: string[];
-	/** Frame interval in milliseconds for animated indicators. */
-	intervalMs?: number;
-}
+export type { WorkingIndicatorOptions } from "@earendil-works/pi-tui-client/render/types";
 
 /** Wrap the current autocomplete provider with additional behavior. */
 export type AutocompleteProviderFactory = (current: AutocompleteProvider) => AutocompleteProvider;
@@ -351,7 +351,7 @@ export interface CompactOptions {
 /**
  * Context passed to extension event handlers.
  */
-export type ExtensionMode = "tui" | "rpc" | "json" | "print";
+export type ExtensionMode = "tui" | "rpc" | "json" | "print" | "server";
 
 export interface ExtensionContext {
 	/** UI methods for user interaction */
@@ -1595,19 +1595,11 @@ export interface MessageRenderOptions extends KeybindingHints {
  * - `changelog`: Pi's changelog ("What's New" and `/changelog`), the "Extension Updates" notice, and the release note of
  *   the "Update Available" notice
  */
-export type MarkdownMessageType = "user" | "assistant" | "assistant-thinking" | "custom" | "summary" | "changelog";
-
-export interface MarkdownTransformContext {
-	messageType: MarkdownMessageType;
-	isStreaming: boolean;
-	availableWidth: number;
-	/** Persisted session-entry id. Undefined for live messages or live rendering; available when rendering from persisted session entries. */
-	messageId?: string;
-	/** Persisted session-entry ISO timestamp. Undefined for live messages or live rendering; available when rendering from persisted session entries. */
-	timestamp?: string;
-}
-
-export type MarkdownTransformer = (markdown: string, context: MarkdownTransformContext) => string;
+export type {
+	MarkdownMessageType,
+	MarkdownTransformContext,
+	MarkdownTransformer,
+} from "@earendil-works/pi-tui-client/render/types";
 
 export interface MarkdownTransformerOptions {
 	/** Surfaces the transformer runs on. Default: `["user", "assistant", "assistant-thinking"]`. */

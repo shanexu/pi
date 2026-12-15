@@ -434,7 +434,7 @@ describe("generated configuration schemas", () => {
 
 	it("accepts $schema in themes and rejects malformed themes", () => {
 		const builtIn = JSON.parse(
-			readFileSync(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf-8"),
+			readFileSync(new URL("../../tui-client/src/theme/dark.json", import.meta.url), "utf-8"),
 		) as Record<string, unknown>;
 		expect(validateThemeJson("custom", { ...builtIn, $schema: schemaUrl("theme"), name: "custom" }).name).toBe(
 			"custom",

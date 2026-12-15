@@ -23,11 +23,13 @@ const WORKSPACE = {
 	"@earendil-works/pi-ai": "packages/ai/src",
 	"@earendil-works/pi-durable": "packages/durable/src",
 	"@earendil-works/pi-agent-core": "packages/agent/src",
+	"@earendil-works/pi-protocol": "packages/protocol/src",
 	"@earendil-works/pi-codemode": "packages/codemode/src",
 	"@earendil-works/pi-telemetry": "packages/telemetry/src",
 	"@earendil-works/pi-mcp": "packages/mcp/src",
 	"@earendil-works/pi-schema": "packages/schema/src",
 	"@earendil-works/pi-tui": "packages/tui/src",
+	"@earendil-works/pi-tui-client": "packages/tui-client/src",
 };
 
 /**

@@ -20,13 +20,13 @@ import {
 	type FirstTimeSetupResult,
 } from "../modes/interactive/components/first-time-setup.ts";
 import { type BlockedStatus, dialogBlockedStatus } from "../modes/interactive/program-status-reporter.ts";
-import { SYSTEM_THEME_NAME } from "../modes/interactive/theme/system-theme.ts";
 import {
 	getTerminalTheme,
 	initTheme,
 	loadThemeFromPath,
 	markTerminalColorsPending,
 	resolveThemeSetting,
+	SYSTEM_THEME_NAME,
 	setRegisteredThemes,
 	setTerminalColors,
 	setTheme,

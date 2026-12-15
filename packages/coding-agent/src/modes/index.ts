@@ -14,3 +14,4 @@ export type {
 	RpcResponse,
 	RpcSessionState,
 } from "./rpc/rpc-types.ts";
+export { runServeMode, runServerAttachedClient } from "./serve/serve-mode.ts";

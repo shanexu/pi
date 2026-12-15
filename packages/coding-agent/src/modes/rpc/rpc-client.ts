@@ -7,13 +7,23 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import {
+	type ClientRecord,
+	type Command,
+	PROTOCOL_VERSION,
+	type ResponseRecord,
+	type ServerRecord,
+	type SessionEvent,
+	type SessionState,
+	type WelcomeRecord,
+} from "@earendil-works/pi-protocol";
+import { VERSION } from "../../config.ts";
 import type { PromptDisposition, QueuedInputDisposition, SessionStats } from "../../core/agent-session.ts";
 import type { BashResult } from "../../core/bash-executor.ts";
 import type { CompactionResult } from "../../core/compaction/index.ts";
 import type { SessionEntry, SessionTreeNode } from "../../core/session-manager.ts";
-import type { JsonAgentSessionEvent } from "../json-event.ts";
 import { attachJsonlLineReader, serializeJsonLine } from "./jsonl.ts";
-import type { RpcCommand, RpcResponse, RpcSessionState, RpcSlashCommand } from "./rpc-types.ts";
+import type { RpcSessionState, RpcSlashCommand } from "./rpc-types.ts";
 
 // ============================================================================
 // Types
@@ -22,8 +32,8 @@ import type { RpcCommand, RpcResponse, RpcSessionState, RpcSlashCommand } from "
 /** Distributive Omit that works with union types */
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 
-/** RpcCommand without the id field (for internal send) */
-type RpcCommandBody = DistributiveOmit<RpcCommand, "id">;
+/** Command without the id field; the envelope carries it. */
+type CommandBody = DistributiveOmit<Command, "id">;
 
 export interface RpcClientOptions {
 	/** Path to the CLI entry point (default: searches for dist/cli.js) */
@@ -47,7 +57,7 @@ export interface ModelInfo {
 	reasoning: boolean;
 }
 
-export type RpcEventListener = (event: JsonAgentSessionEvent) => void;
+export type RpcEventListener = (event: SessionEvent) => void;
 
 // ============================================================================
 // RPC Client
@@ -57,12 +67,18 @@ export class RpcClient {
 	private process: ChildProcess | null = null;
 	private stopReadingStdout: (() => void) | null = null;
 	private eventListeners: RpcEventListener[] = [];
-	private pendingRequests: Map<string, { resolve: (response: RpcResponse) => void; reject: (error: Error) => void }> =
-		new Map();
+	private pendingRequests: Map<
+		string,
+		{ resolve: (response: ResponseRecord) => void; reject: (error: Error) => void }
+	> = new Map();
 	private requestId = 0;
 	private stderr = "";
 	private exitError: Error | null = null;
 	private options: RpcClientOptions;
+	private welcomeRecord: WelcomeRecord | null = null;
+	private snapshotState: SessionState | null = null;
+	private readonly received: ServerRecord[] = [];
+	private awaitingWelcome: { resolve: (record: WelcomeRecord) => void; reject: (error: Error) => void } | undefined;
 
 	constructor(options: RpcClientOptions = {}) {
 		this.options = options;
@@ -109,12 +125,16 @@ export class RpcClient {
 			const error = this.createProcessExitError(code, signal);
 			this.exitError = error;
 			this.rejectPendingRequests(error);
+			this.awaitingWelcome?.reject(error);
+			this.awaitingWelcome = undefined;
 		});
 		childProcess.once("error", (error) => {
 			if (this.process !== childProcess) return;
 			const processError = new Error(`Agent process error: ${error.message}. Stderr: ${this.stderr}`);
 			this.exitError = processError;
 			this.rejectPendingRequests(processError);
+			this.awaitingWelcome?.reject(processError);
+			this.awaitingWelcome = undefined;
 		});
 		childProcess.stdin?.on("error", (error) => {
 			if (this.process !== childProcess) return;
@@ -129,14 +149,36 @@ export class RpcClient {
 			this.handleLine(line);
 		});
 
-		// Wait a moment for process to initialize
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		// The server answers nothing before the handshake, so start() is not done until it has.
+		await this.handshake();
+	}
 
-		if (this.process.exitCode !== null) {
-			const error = this.exitError ?? this.createProcessExitError(this.process.exitCode, this.process.signalCode);
-			this.exitError = error;
-			throw error;
-		}
+	/**
+	 * Send `hello` and wait for `welcome`.
+	 */
+	private handshake(): Promise<WelcomeRecord> {
+		return new Promise((resolve, reject) => {
+			const timeout = setTimeout(() => {
+				this.awaitingWelcome = undefined;
+				reject(new Error(`Timeout waiting for welcome. Stderr: ${this.stderr}`));
+			}, 15000);
+			this.awaitingWelcome = {
+				resolve: (record) => {
+					clearTimeout(timeout);
+					resolve(record);
+				},
+				reject: (error) => {
+					clearTimeout(timeout);
+					reject(error);
+				},
+			};
+			this.writeRecord({
+				type: "hello",
+				protocolVersion: PROTOCOL_VERSION,
+				client: { name: "pi-rpc-client", version: VERSION },
+				capabilities: ["extension-ui"],
+			});
+		});
 	}
 
 	/**
@@ -265,7 +307,8 @@ export class RpcClient {
 	 * Cycle to next model.
 	 */
 	async cycleModel(): Promise<{
-		model: { provider: string; id: string };
+		provider: string;
+		id: string;
 		thinkingLevel: ThinkingLevel;
 		isScoped: boolean;
 	} | null> {
@@ -488,9 +531,9 @@ export class RpcClient {
 	/**
 	 * Collect events until agent becomes idle.
 	 */
-	collectEvents(timeout = 60000): Promise<JsonAgentSessionEvent[]> {
+	collectEvents(timeout = 60000): Promise<SessionEvent[]> {
 		return new Promise((resolve, reject) => {
-			const events: JsonAgentSessionEvent[] = [];
+			const events: SessionEvent[] = [];
 			const timer = setTimeout(() => {
 				unsubscribe();
 				reject(new Error(`Timeout collecting events. Stderr: ${this.stderr}`));
@@ -510,7 +553,7 @@ export class RpcClient {
 	/**
 	 * Send prompt and wait for completion, returning all events.
 	 */
-	async promptAndWait(message: string, images?: ImageContent[], timeout = 60000): Promise<JsonAgentSessionEvent[]> {
+	async promptAndWait(message: string, images?: ImageContent[], timeout = 60000): Promise<SessionEvent[]> {
 		const eventsPromise = this.collectEvents(timeout);
 		await this.prompt(message, images);
 		return eventsPromise;
@@ -521,25 +564,68 @@ export class RpcClient {
 	// =========================================================================
 
 	private handleLine(line: string): void {
+		let record: ServerRecord;
 		try {
-			const data = JSON.parse(line);
+			record = JSON.parse(line) as ServerRecord;
+		} catch {
+			// A broken line is not a record; the server owns framing errors, so there is nothing to answer.
+			return;
+		}
+		this.received.push(record);
 
-			// Check if it's a response to a pending request
-			if (data.type === "response" && data.id && this.pendingRequests.has(data.id)) {
-				const pending = this.pendingRequests.get(data.id)!;
-				this.pendingRequests.delete(data.id);
-				pending.resolve(data as RpcResponse);
+		switch (record.type) {
+			case "welcome":
+				this.welcomeRecord = record;
+				this.awaitingWelcome?.resolve(record);
+				this.awaitingWelcome = undefined;
+				return;
+			case "state_snapshot":
+				this.snapshotState = record.state;
+				return;
+			case "response": {
+				const pending = this.pendingRequests.get(record.id);
+				if (pending) {
+					this.pendingRequests.delete(record.id);
+					pending.resolve(record);
+				}
 				return;
 			}
-
-			// Otherwise it's an event. Iterate a snapshot so listeners that unsubscribe during dispatch
-			// do not cause later listeners to miss this event.
-			for (const listener of [...this.eventListeners]) {
-				listener(data as JsonAgentSessionEvent);
-			}
-		} catch {
-			// Ignore non-JSON lines
+			case "event":
+				// Iterate a snapshot so listeners that unsubscribe during dispatch do not cause later
+				// listeners to miss this event.
+				for (const listener of [...this.eventListeners]) {
+					listener(record.event);
+				}
+				return;
+			case "bye":
+				this.rejectPendingRequests(
+					new Error(`Server closed the session: ${record.reason}${record.message ? ` (${record.message})` : ""}`),
+				);
+				this.awaitingWelcome?.reject(new Error(`Server closed during the handshake: ${record.reason}`));
+				this.awaitingWelcome = undefined;
+				return;
+			case "extension_ui_request":
+				// The client API has no dialog surface; the request times out and the extension sees a cancel.
+				return;
+			case "extension_error":
+				this.stderr += `extension error in ${record.extensionPath} (${record.event}): ${record.error}\n`;
+				return;
 		}
+	}
+
+	/** Records the server has sent, in arrival order: welcome, snapshot, responses, events. */
+	getRecords(): readonly ServerRecord[] {
+		return this.received;
+	}
+
+	/** The handshake record; available after `start()`. */
+	getWelcome(): WelcomeRecord | null {
+		return this.welcomeRecord;
+	}
+
+	/** The snapshot sent right after the handshake. */
+	getSnapshot(): SessionState | null {
+		return this.snapshotState;
 	}
 
 	private createProcessExitError(code: number | null, signal: NodeJS.Signals | null): Error {
@@ -553,7 +639,7 @@ export class RpcClient {
 		this.pendingRequests.clear();
 	}
 
-	private async send(command: RpcCommandBody): Promise<RpcResponse> {
+	private async send(command: CommandBody): Promise<ResponseRecord> {
 		const childProcess = this.process;
 		const stdin = childProcess?.stdin;
 		if (!childProcess || !stdin) {
@@ -574,7 +660,6 @@ export class RpcClient {
 		}
 
 		const id = `req_${++this.requestId}`;
-		const fullCommand = { ...command, id } as RpcCommand;
 
 		return new Promise((resolve, reject) => {
 			const timeout = setTimeout(() => {
@@ -594,7 +679,7 @@ export class RpcClient {
 			});
 
 			try {
-				stdin.write(serializeJsonLine(fullCommand));
+				stdin.write(serializeJsonLine({ type: "command", id, command }));
 			} catch (error: unknown) {
 				const writeError = error instanceof Error ? error : new Error(String(error));
 				const pending = this.pendingRequests.get(id);
@@ -604,14 +689,20 @@ export class RpcClient {
 		});
 	}
 
-	private getData<T>(response: RpcResponse): T {
+	private writeRecord(record: ClientRecord): void {
+		const stdin = this.process?.stdin;
+		if (!stdin || stdin.destroyed || !stdin.writable) {
+			throw this.exitError ?? new Error(`Agent process stdin is not writable. Stderr: ${this.stderr}`);
+		}
+		stdin.write(serializeJsonLine(record));
+	}
+
+	private getData<T>(response: ResponseRecord): T {
 		if (!response.success) {
-			const errorResponse = response as Extract<RpcResponse, { success: false }>;
-			throw new Error(errorResponse.error);
+			throw new Error(response.error ?? `Command failed: ${response.command}`);
 		}
 		// Type assertion: we trust response.data matches T based on the command sent.
 		// This is safe because each public method specifies the correct T for its command.
-		const successResponse = response as Extract<RpcResponse, { success: true; data: unknown }>;
-		return successResponse.data as T;
+		return response.data as T;
 	}
 }

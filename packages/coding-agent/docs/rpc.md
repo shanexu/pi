@@ -19,6 +19,10 @@ Normal CLI options still select the working folder, model, tools, resources, and
 
 RPC mode rejects `@file` prompt arguments. Send prompts through the [`prompt`](rpc-commands.md#prompt) command instead.
 
+## Protocol v1
+
+The wire protocol is versioned as v1. A client starts with a `hello` and receives `welcome` or `bye`; every record after that carries a sequence number, and the first record after a successful hello is `state_snapshot` with the session's current state. Closing stdin now detaches the client instead of shutting the session down, so a process can be reattached; see [Session Server and Attach](serve.md) for that flow. The records are defined once, in `packages/protocol`, and both the stdio RPC mode and the socket server speak them.
+
 ## Protocol records
 
 The protocol has four record families:

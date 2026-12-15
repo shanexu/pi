@@ -8,6 +8,7 @@ import {
 	getModel,
 	type Model,
 } from "@earendil-works/pi-ai/compat";
+import { PROTOCOL_VERSION } from "@earendil-works/pi-protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.ts";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.ts";
@@ -72,11 +73,14 @@ function createAssistantMessage(text: string): AssistantMessage {
 
 type ParsedOutputLine = Record<string, unknown>;
 
+/** Records as the client sees them: framing (seq, wrapping) removed, handshake records dropped. */
 function parseOutputLines(outputLines: string[]): ParsedOutputLine[] {
 	return outputLines
 		.flatMap((line) => line.split("\n"))
 		.filter((line) => line.trim().length > 0)
-		.map((line) => JSON.parse(line) as ParsedOutputLine);
+		.map((line) => JSON.parse(line) as ParsedOutputLine)
+		.filter((record) => record.type !== "welcome" && record.type !== "state_snapshot")
+		.map(({ seq: _seq, ...record }) => (record.type === "event" ? (record.event as ParsedOutputLine) : record));
 }
 
 function getPromptResponses(outputLines: string[], id: string): ParsedOutputLine[] {
@@ -179,7 +183,32 @@ async function startRpcMode(options: Parameters<typeof createRuntimeHost>[0]): P
 	void runRpcMode(runtimeHost);
 	await vi.waitFor(() => expect(rpcIo.lineHandler).toBeDefined());
 
-	return { lineHandler: rpcIo.lineHandler!, runtimeHost, cleanup };
+	const readLine = rpcIo.lineHandler!;
+	// Tests speak command payloads; the protocol envelope is the harness's job.
+	const lineHandler = (line: string) => {
+		const payload = JSON.parse(line) as { type?: string; id?: string };
+		if (payload.type === "hello" || payload.type === "command" || payload.type === "extension_ui_response") {
+			readLine(line);
+			return;
+		}
+		readLine(JSON.stringify({ type: "command", id: payload.id, command: payload }));
+	};
+	readLine(
+		JSON.stringify({
+			type: "hello",
+			protocolVersion: PROTOCOL_VERSION,
+			client: { name: "rpc-test", version: "0.0.0" },
+			capabilities: ["extension-ui"],
+		}),
+	);
+	await vi.waitFor(() =>
+		expect(rpcIo.outputLines.some((line) => (JSON.parse(line) as ParsedOutputLine).type === "state_snapshot")).toBe(
+			true,
+		),
+	);
+	rpcIo.outputLines = [];
+
+	return { lineHandler, runtimeHost, cleanup };
 }
 
 describe("RPC prompt response semantics", () => {

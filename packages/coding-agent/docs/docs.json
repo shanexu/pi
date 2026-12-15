@@ -141,6 +141,10 @@
           "path": "cli.md"
         },
         {
+          "title": "Session Server",
+          "path": "serve.md"
+        },
+        {
           "title": "Codemode",
           "path": "codemode.md"
         },

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { PROTOCOL_VERSION } from "@earendil-works/pi-protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../src/config.ts";
 
@@ -76,9 +77,12 @@ describe("RPC diagnostics after session replacement", () => {
 				};
 				child.stdout.on("data", onData);
 				child.once("close", () => reject(new Error(`RPC process exited early. stderr:\n${stderr}`)));
-				child.stdin.write(`${JSON.stringify({ id, type: "new_session" })}\n`);
+				child.stdin.write(`${JSON.stringify({ type: "command", id, command: { id, type: "new_session" } })}\n`);
 			});
 
+		child.stdin.write(
+			`${JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, client: { name: "test", version: "0.0.0" }, capabilities: [] })}\n`,
+		);
 		await newSession("1");
 		writeSettings(agentDir, ["fake/fake-model", "github-copilot/missing-model"]);
 		await newSession("2");

@@ -1,0 +1,158 @@
+/**
+ * The terminal side of the extension UI bridge: a request becomes a dialog or a slot update.
+ */
+
+import { TuiMainScreen } from "@earendil-works/pi-tui";
+import { beforeEach, describe, expect, it } from "vitest";
+import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
+import { type ExtensionUISlots, handleExtensionUIRequest } from "../src/extension-ui.ts";
+import { initTheme } from "../src/theme/theme.ts";
+
+/** Records what the request asked the layout to show. */
+function recordingSlots(): ExtensionUISlots & { calls: string[] } {
+	const calls: string[] = [];
+	return {
+		calls,
+		setStatus: (key, text) => calls.push(`status ${key} ${text ?? "null"}`),
+		setWidget: (key, lines, placement) =>
+			calls.push(`widget ${key} ${lines === undefined ? "null" : lines.length} ${placement}`),
+		setTitle: (title) => calls.push(`title ${title}`),
+		notify: (message, type) => calls.push(`notify ${type ?? "info"} ${message}`),
+		setEditorText: (text) => calls.push(`text ${text}`),
+	};
+}
+
+/** A started TUI on a virtual terminal, which is what the dialogs attach to. */
+function testTui(): { tui: TuiMainScreen; terminal: VirtualTerminal } {
+	const terminal = new VirtualTerminal(80, 24);
+	const tui = new TuiMainScreen(terminal, false);
+	tui.start();
+	return { tui, terminal };
+}
+
+describe("extension UI requests", () => {
+	beforeEach(() => initTheme(undefined, false));
+
+	it("answers a select with the highlighted option", async () => {
+		const { tui, terminal } = testTui();
+		const slots = recordingSlots();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "select", title: "Pick one", options: ["alpha", "beta"] },
+			slots,
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("beta"));
+		terminal.sendInput("\r");
+		await expect(answer).resolves.toEqual({ value: "alpha" });
+		tui.stop();
+	});
+
+	it("moves the highlight and answers the second option", async () => {
+		const { tui, terminal } = testTui();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "select", title: "Pick one", options: ["alpha", "beta"] },
+			recordingSlots(),
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("beta"));
+		terminal.sendInput("\u001b[B");
+		terminal.sendInput("\r");
+		await expect(answer).resolves.toEqual({ value: "beta" });
+		tui.stop();
+	});
+
+	it("answers a confirm with a boolean", async () => {
+		const { tui, terminal } = testTui();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "confirm", title: "Delete?", message: "This cannot be undone" },
+			recordingSlots(),
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("Delete?"));
+		terminal.sendInput("\r");
+		await expect(answer).resolves.toEqual({ confirmed: true });
+		tui.stop();
+	});
+
+	it("answers an input with what was typed", async () => {
+		const { tui, terminal } = testTui();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "input", title: "Name", placeholder: "type here" },
+			recordingSlots(),
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("Name"));
+		terminal.sendInput("pi");
+		terminal.sendInput("\r");
+		await expect(answer).resolves.toEqual({ value: "pi" });
+		tui.stop();
+	});
+
+	it("cancels a dialog on escape", async () => {
+		const { tui, terminal } = testTui();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "select", title: "Pick one", options: ["alpha"] },
+			recordingSlots(),
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("alpha"));
+		terminal.sendInput("\u001b");
+		await expect(answer).resolves.toEqual({ cancelled: true });
+		tui.stop();
+	});
+
+	it("answers a cancel for a dialog whose timeout passed", async () => {
+		const { tui } = testTui();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "select", title: "Pick one", options: ["alpha"], timeout: 5 },
+			recordingSlots(),
+		);
+		await expect(answer).resolves.toEqual({ cancelled: true });
+		tui.stop();
+	});
+
+	it("routes the slot methods instead of opening a dialog", async () => {
+		const { tui } = testTui();
+		const slots = recordingSlots();
+		await expect(
+			handleExtensionUIRequest(tui, { method: "notify", message: "saved", notifyType: "warning" }, slots),
+		).resolves.toBeUndefined();
+		await expect(
+			handleExtensionUIRequest(tui, { method: "setStatus", statusKey: "k", statusText: undefined }, slots),
+		).resolves.toBeUndefined();
+		await expect(
+			handleExtensionUIRequest(
+				tui,
+				{ method: "setWidget", widgetKey: "w", widgetLines: undefined, widgetPlacement: "belowEditor" },
+				slots,
+			),
+		).resolves.toBeUndefined();
+		await expect(
+			handleExtensionUIRequest(tui, { method: "setTitle", title: "pi: work" }, slots),
+		).resolves.toBeUndefined();
+		await expect(
+			handleExtensionUIRequest(tui, { method: "set_editor_text", text: "hello" }, slots),
+		).resolves.toBeUndefined();
+		expect(slots.calls).toEqual([
+			"notify warning saved",
+			"status k null",
+			"widget w null belowEditor",
+			"title pi: work",
+			"text hello",
+		]);
+		tui.stop();
+	});
+});
+
+/** Polls until the dialog is on screen, driving a frame each time; rendering is asynchronous here. */
+async function waitFor(tui: TuiMainScreen, condition: () => boolean, timeoutMs = 2000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!condition()) {
+		if (Date.now() > deadline) {
+			throw new Error("the dialog did not render");
+		}
+		tui.renderNow();
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+}

@@ -7,10 +7,13 @@
 
 import { createInterface } from "node:readline";
 import { type ImageContent, modelsAreEqual } from "@earendil-works/pi-ai";
+import { defaultSocketPath } from "@earendil-works/pi-protocol";
 import { setCapabilityOverrides, takeProgramResumeToken } from "@earendil-works/pi-tui";
+import { runAttachedClient } from "@earendil-works/pi-tui-client";
 import chalk from "chalk";
 import { applyAgentDirArg } from "./cli/agent-dir-arg.ts";
 import { type Args, type Mode, normalizeSessionName, parseArgs, printHelp } from "./cli/args.ts";
+import { shouldUseAttachedClient } from "./cli/attach-mode.ts";
 import {
 	type AuthCheckResult,
 	checkProviderAuth,
@@ -37,7 +40,16 @@ import { listModels } from "./cli/list-models.ts";
 import { createProjectTrustContext } from "./cli/project-trust.ts";
 import { selectSession } from "./cli/session-picker.ts";
 import { shouldRunFirstTimeSetup, showFirstTimeSetup, showStartupSelector } from "./cli/startup-ui.ts";
-import { APP_NAME, ENV_SESSION_DIR, expandTildePath, getAgentDir, getPackageDir, VERSION } from "./config.ts";
+import {
+	APP_NAME,
+	ENV_SESSION_DIR,
+	expandTildePath,
+	getAgentDir,
+	getCustomThemesDir,
+	getPackageDir,
+	getThemesDir,
+	VERSION,
+} from "./config.ts";
 import { type CreateAgentSessionRuntimeFactory, createAgentSessionRuntime } from "./core/agent-session-runtime.ts";
 import {
 	type AgentSessionRuntimeDiagnostic,
@@ -70,8 +82,14 @@ import { builtInExtensions } from "./extensions/index.ts";
 import { loadMcpCommand } from "./extensions/mcp/cli.lazy.ts";
 import { runMigrations, showDeprecationWarnings } from "./migrations.ts";
 import { writeDiagnosticsToStderr } from "./modes/diagnostics-stderr.ts";
-import { InteractiveMode, runPrintMode, runRpcMode } from "./modes/index.ts";
-import { initTheme, setThemeJsonValidator, stopThemeWatcher } from "./modes/interactive/theme/theme.ts";
+import { InteractiveMode, runPrintMode, runRpcMode, runServeMode, runServerAttachedClient } from "./modes/index.ts";
+import {
+	initTheme,
+	setCustomThemesDir,
+	setThemeJsonValidator,
+	setThemesDir,
+	stopThemeWatcher,
+} from "./modes/interactive/theme/theme.ts";
 import { validateThemeJson } from "./modes/interactive/theme/theme-schema.ts";
 import { cleanupManagedInstall, handleConfigCommand, handlePackageCommand } from "./package-manager-cli.ts";
 import { isLocalPath, normalizePath, resolvePath } from "./utils/paths.ts";
@@ -108,6 +126,9 @@ function isTruthyEnvFlag(value: string | undefined): boolean {
 }
 
 function resolveAppMode(parsed: Args, stdinIsTTY: boolean, stdoutIsTTY: boolean): AppMode {
+	if (parsed.subcommand === "serve") {
+		return "serve";
+	}
 	if (parsed.mode === "rpc") {
 		return "rpc";
 	}
@@ -617,7 +638,10 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	// shells, editors and extension processes it starts must not replace it or register commands that later
 	// run with the user's rights (OSC 7577).
 	const programResumeToken = takeProgramResumeToken();
-	// Commands and startup selectors can load user-authored themes before runtime creation.
+	// Commands and startup selectors can load user-authored themes before runtime creation; the client
+	// package does not know this package's asset layout, so it is told where themes live up front.
+	setThemesDir(getThemesDir());
+	setCustomThemesDir(getCustomThemesDir());
 	setThemeJsonValidator(validateThemeJson);
 	const extensionFactories = [...builtInExtensions, ...(options?.extensionFactories ?? [])];
 	const offlineMode = args.includes("--offline") || isTruthyEnvFlag(process.env.PI_OFFLINE);
@@ -690,6 +714,17 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	if (parsed.version) {
 		console.log(VERSION);
 		process.exit(0);
+	}
+
+	if (parsed.subcommand === "attach") {
+		const socketPath =
+			parsed.socketPath ??
+			(parsed.attachSessionId === undefined ? undefined : defaultSocketPath(parsed.attachSessionId, getAgentDir()));
+		if (socketPath === undefined) {
+			console.error(chalk.red("Error: attach needs a session id or --socket <path>"));
+			process.exit(1);
+		}
+		process.exit(await runAttachedClient({ socketPath, cwd: process.cwd() }));
 	}
 
 	if (parsed.export) {
@@ -986,9 +1021,9 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 		process.exit(0);
 	}
 
-	// Read piped stdin content (if any) - skip for RPC mode which uses stdin for JSON-RPC
+	// Read piped stdin content (if any) - skip for modes that read stdin themselves or serve a socket.
 	let stdinContent: string | undefined;
-	if (appMode !== "rpc") {
+	if (appMode !== "rpc" && appMode !== "serve") {
 		stdinContent = await readPipedStdin();
 		if (stdinContent !== undefined && appMode === "interactive") {
 			appMode = "print";
@@ -1030,7 +1065,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	}
 
 	// RPC refreshes catalogs here in the background; interactive mode starts its refresh after TUI initialization.
-	if (!offlineMode && appMode === "rpc") {
+	if (!offlineMode && (appMode === "rpc" || appMode === "serve")) {
 		const controller = new AbortController();
 		const timeout = setTimeout(() => controller.abort(), 15_000);
 		void modelRuntime
@@ -1039,10 +1074,20 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			.finally(() => clearTimeout(timeout));
 	}
 
-	if (appMode === "rpc") {
+	if (appMode === "serve") {
+		printTimings();
+		await runServeMode(runtime, { socketPath: parsed.socketPath });
+	} else if (appMode === "rpc") {
 		printTimings();
 		await runRpcMode(runtime);
 	} else if (appMode === "interactive") {
+		if (shouldUseAttachedClient({ env: process.env, tuiMode: parsed.tuiMode, startupBenchmark })) {
+			printTimings();
+			const exitCode = await runServerAttachedClient(runtime, { cwd: process.cwd(), socketPath: parsed.socketPath });
+			await runtime.dispose();
+			stopThemeWatcher();
+			process.exit(exitCode);
+		}
 		announcePackageInstalls = false;
 		const interactiveMode = new InteractiveMode(runtime, {
 			migratedProviders,

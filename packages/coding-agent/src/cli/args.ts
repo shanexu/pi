@@ -11,6 +11,12 @@ import { getToolListError, type TuiMode } from "../core/settings-manager.ts";
 export type Mode = "text" | "json" | "rpc";
 
 export interface Args {
+	/** A command that runs instead of the usual TUI/print/rpc session. */
+	subcommand?: "serve" | "attach";
+	/** `serve`'s or `attach`'s socket path; defaults to the session's own. */
+	socketPath?: string;
+	/** `attach`'s session id, used when no socket path was given. */
+	attachSessionId?: string;
 	provider?: string;
 	model?: string;
 	apiKey?: string;
@@ -137,6 +143,18 @@ export function parseArgs(args: string[]): Args {
 			result.help = true;
 		} else if (arg === "--version" || arg === "-v") {
 			result.version = true;
+		} else if (arg === "serve" && i === 0) {
+			result.subcommand = "serve";
+		} else if (arg === "attach" && i === 0) {
+			result.subcommand = "attach";
+		} else if (arg === "--socket") {
+			const socketPath = args[i + 1];
+			if (socketPath === undefined || socketPath.startsWith("-")) {
+				result.diagnostics.push({ type: "error", message: "--socket requires a path" });
+				continue;
+			}
+			i++;
+			result.socketPath = socketPath;
 		} else if (arg === "--mode") {
 			const mode = args[i + 1];
 			if (mode === undefined || mode.startsWith("-")) {
@@ -307,7 +325,11 @@ export function parseArgs(args: string[]): Args {
 		} else if (arg.startsWith("-") && !arg.startsWith("--")) {
 			result.diagnostics.push({ type: "error", message: `Unknown option: ${arg}` });
 		} else if (!arg.startsWith("-")) {
-			result.messages.push(arg);
+			if (result.subcommand === "attach" && result.attachSessionId === undefined) {
+				result.attachSessionId = arg;
+			} else {
+				result.messages.push(arg);
+			}
 		}
 
 		// As typed, with the value the branch above consumed: a terminal compares the resume command with pi's
@@ -315,6 +337,10 @@ export function parseArgs(args: string[]): Args {
 		if (RESUME_FLAGS.has(arg)) {
 			result.resumeFlags.push(...args.slice(flagStart, i + 1));
 		}
+	}
+
+	if (result.subcommand === "attach" && result.socketPath === undefined && result.attachSessionId === undefined) {
+		result.diagnostics.push({ type: "error", message: "attach needs a session id or --socket <path>" });
 	}
 
 	return result;
@@ -344,6 +370,8 @@ ${chalk.bold("Commands:")}
   ${APP_NAME} list                      List installed extensions from settings
   ${APP_NAME} config [-l]               Open TUI to enable/disable package resources (Tab switches scope)
   ${APP_NAME} auth <command>            Log in or out, print credentials, or check provider readiness
+  ${APP_NAME} serve                     Serve this session over a unix socket (prints its path)
+  ${APP_NAME} attach <session-id>       Attach a terminal to a running session (or --socket <path>)
   ${APP_NAME} mcp <command>             Manage MCP servers
   ${APP_NAME} <command> --help          Show help for install/remove/uninstall/update/list/config/auth/mcp
 

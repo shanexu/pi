@@ -1,0 +1,16 @@
+/**
+ * Public surface of the pi wire protocol.
+ */
+export * from "./commands.ts";
+export * from "./events.ts";
+export * from "./extension-ui.ts";
+export type {
+	BashExecutionMessage,
+	BranchSummaryMessage,
+	CompactionSummaryMessage,
+	CustomMessage,
+} from "./messages.ts";
+export * from "./records.ts";
+export * from "./slash-command.ts";
+export * from "./snapshot.ts";
+export * from "./socket-path.ts";

@@ -22,13 +22,28 @@ afterEach(() => {
 
 describe("RpcClient child process failures", () => {
 	test("rejects an in-flight request when the child process exits", async () => {
+		// The handshake completes, then the child dies under an in-flight request.
 		const client = new RpcClient({
 			cliPath: writeChildScript(`
-process.stdin.once("data", () => {
+let inputs = 0;
+process.stdin.on("data", () => {
+	inputs += 1;
+	if (inputs === 1) {
+		process.stdout.write(JSON.stringify({
+			type: "welcome",
+			seq: 1,
+			protocolVersion: 1,
+			server: { name: "pi", version: "0.0.0" },
+			session: { id: "s", cwd: process.cwd() },
+			blobsDir: "/tmp",
+			capabilities: [],
+		}) + "\\n");
+		return;
+	}
 	process.exit(43);
 });
 process.stdin.resume();
-`),
+	`),
 		});
 
 		await client.start();

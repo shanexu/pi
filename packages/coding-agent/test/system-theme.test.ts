@@ -1,10 +1,10 @@
 import { colorToOklch, colorToRgb, parseColor, type RgbColor, rgbColor } from "@earendil-works/pi-tui";
-import { afterEach, describe, expect, it } from "vitest";
 import {
 	generateSystemThemeColors,
 	type SystemThemeInput,
 	wcagContrast,
-} from "../src/modes/interactive/theme/system-theme.ts";
+} from "@earendil-works/pi-tui-client/theme/system-theme";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	getAvailableThemes,
 	getThemeByName,

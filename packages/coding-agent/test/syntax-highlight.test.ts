@@ -1,4 +1,10 @@
 import { resetCapabilitiesCache, setCapabilities } from "@earendil-works/pi-tui";
+import {
+	highlight,
+	loadAllHighlightLanguages,
+	renderHighlightedHtml,
+	supportsLanguage,
+} from "@earendil-works/pi-tui-client/theme/syntax-highlight";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	getLanguageFromPath,
@@ -7,12 +13,6 @@ import {
 	initTheme,
 	theme,
 } from "../src/modes/interactive/theme/theme.ts";
-import {
-	highlight,
-	loadAllHighlightLanguages,
-	renderHighlightedHtml,
-	supportsLanguage,
-} from "../src/utils/syntax-highlight.ts";
 
 const eagerLanguages = [
 	"python",

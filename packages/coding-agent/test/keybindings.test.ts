@@ -6,7 +6,7 @@ import { KEYBINDINGS, KeybindingsManager, useWindowsKeybindings } from "../src/c
 
 // WSL detection itself is covered by wsl.test.ts; here it is stubbed so the results do not depend on the host.
 const mocks = vi.hoisted(() => ({ isWSL: vi.fn<(platform?: NodeJS.Platform, env?: NodeJS.ProcessEnv) => boolean>() }));
-vi.mock("../src/utils/wsl.ts", () => ({ isWSL: mocks.isWSL }));
+vi.mock("@earendil-works/pi-tui-client/wsl", () => ({ isWSL: mocks.isWSL }));
 
 describe("Windows keybinding defaults", () => {
 	beforeEach(() => {

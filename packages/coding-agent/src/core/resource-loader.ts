@@ -184,7 +184,7 @@ export interface ResourceLoader {
 	getExtensions(): LoadExtensionsResult;
 	getSkills(): { skills: Skill[]; diagnostics: ResourceDiagnostic[] };
 	getPrompts(): { prompts: PromptTemplate[]; diagnostics: ResourceDiagnostic[] };
-	getThemes(): { themes: Theme[]; diagnostics: ResourceDiagnostic[] };
+	getThemes(): { themes: Theme[]; diagnostics: ResourceDiagnostic[]; sourceInfos?: ReadonlyMap<string, SourceInfo> };
 	getAgentsFiles(): { agentsFiles: Array<{ path: string; content: string }> };
 	getSystemPrompt(): string | undefined;
 	getSystemPromptSource(): { path: string } | undefined;
@@ -407,6 +407,9 @@ export class DefaultResourceLoader implements ResourceLoader {
 	private extensionSkillSourceInfos: Map<string, SourceInfo>;
 	private extensionPromptSourceInfos: Map<string, SourceInfo>;
 	private extensionThemeSourceInfos: Map<string, SourceInfo>;
+	// Theme objects carry only their path once they move to the client; the resource listing still
+	// needs each theme file's full source, handed back with getThemes().
+	private themeSourceInfos = new Map<string, SourceInfo>();
 	private resourceMetadataByPath: Map<string, PathMetadata>;
 	private lastPromptPaths: string[];
 	private lastThemePaths: string[];
@@ -480,8 +483,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 		return { prompts: this.prompts, diagnostics: this.promptDiagnostics };
 	}
 
-	getThemes(): { themes: Theme[]; diagnostics: ResourceDiagnostic[] } {
-		return { themes: this.themes, diagnostics: this.themeDiagnostics };
+	getThemes(): { themes: Theme[]; diagnostics: ResourceDiagnostic[]; sourceInfos: ReadonlyMap<string, SourceInfo> } {
+		return { themes: this.themes, diagnostics: this.themeDiagnostics, sourceInfos: this.themeSourceInfos };
 	}
 
 	getAgentsFiles(): { agentsFiles: Array<{ path: string; content: string }> } {
@@ -957,13 +960,16 @@ export class DefaultResourceLoader implements ResourceLoader {
 			themesResult = { themes: deduped.themes, diagnostics: [...loaded.diagnostics, ...deduped.diagnostics] };
 		}
 		const resolvedThemes = this.themesOverride ? this.themesOverride(themesResult) : themesResult;
+		this.themeSourceInfos = new Map();
 		this.themes = resolvedThemes.themes.map((theme) => {
 			const sourcePath = theme.sourcePath;
-			theme.sourceInfo = sourcePath
-				? (this.findSourceInfoForPath(sourcePath, this.extensionThemeSourceInfos, metadataByPath) ??
-					theme.sourceInfo ??
-					this.getDefaultSourceInfoForPath(sourcePath))
-				: theme.sourceInfo;
+			if (sourcePath) {
+				const sourceInfo =
+					this.findSourceInfoForPath(sourcePath, this.extensionThemeSourceInfos, metadataByPath) ??
+					this.getDefaultSourceInfoForPath(sourcePath);
+				this.themeSourceInfos.set(sourcePath, sourceInfo);
+				theme.sourceInfo = { path: sourcePath };
+			}
 			return theme;
 		});
 		this.themeDiagnostics = resolvedThemes.diagnostics;

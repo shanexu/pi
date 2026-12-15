@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Breaking Changes
+
+- RPC mode speaks protocol v1: a session starts with a `hello` and receives `welcome` or `bye`, records carry sequence numbers, and the first state record is a `state_snapshot`. Closing stdin detaches instead of shutting Pi down. Existing clients that read events without the handshake must handle the new records. The wire types moved to `@earendil-works/pi-protocol`, and `ExtensionMode` gains `"server"` for a session served over a socket
+- The terminal UI's theme, keybinding and message components now live in `@earendil-works/pi-tui-client`. `@earendil-works/pi-coding-agent` re-exports them, so extension imports keep working; code that resolved the files directly must change the path
+
+### Added
+
+- Added a session server: a session can run in one process and take its terminal from another over a Unix socket. Plain `pi` starts both in one process, `pi serve` prints the socket path, and `pi attach <session-id>` or `pi attach --socket <path>` connects from another terminal. One client at a time, detach and reattach with a fresh snapshot instead of a replayed event stream
+- Added `@earendil-works/pi-tui-client`, the terminal client for a served session: transcript rendering, prompt editor, status line, and the extension UI requests a terminal can answer (`select`, `confirm`, `input`, `editor`, notifications, status rows, widgets, title, editor prefill)
+- Added `@earendil-works/pi-protocol`, the versioned record definitions for the handshake, snapshot, commands, responses, session events, extension UI requests, and per-session socket paths
+
+### Changed
+
+- Images in session files and snapshots are stored by hash under the agent directory's `blobs/` folder instead of inline base64, so a transcript, a resumed session, and every reattachment carry references rather than image bytes
+
 ## [1.10.0] - 2026-12-11
 
 ### New Features

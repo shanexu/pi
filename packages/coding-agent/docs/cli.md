@@ -16,6 +16,9 @@ pi auth login <provider> [--api-key] [--no-browser]
 pi auth logout <provider>
 pi auth <check|print-api-key|print-bearer-token> [options]
 pi mcp <add|remove|list|login|logout> [options]
+pi serve [--socket <path>]
+pi attach <session-id>
+pi attach --socket <path>
 ```
 
 <a id="modes"></a>
@@ -49,6 +52,8 @@ Pi resolves `@path` from the current working directory. The working directory al
 | `--mode json` | Run the supplied prompts, write JSONL events to stdout, then exit |
 | `--mode rpc` | Read JSONL commands from stdin and write responses and events to stdout until shutdown |
 | `--export <input> [output]` | Export a session file to HTML and exit; derive the destination when `output` is omitted |
+
+A terminal start serves the session on a Unix socket and attaches a client in the same process; `pi serve` and `pi attach` split the two halves across processes. See [Session Server and Attach](serve.md).
 
 RPC mode rejects `@file` arguments. JSON and RPC modes reserve stdout for protocol records. See [JSON Event Stream](json.md) and [RPC Protocol](rpc.md).
 
