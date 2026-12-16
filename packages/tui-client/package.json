@@ -41,6 +41,11 @@
 			"types": "./dist/render/*.d.ts",
 			"import": "./dist/render/*.js"
 		},
+		"./external-editor": {
+			"source": "./src/external-editor.ts",
+			"types": "./dist/external-editor.d.ts",
+			"import": "./dist/external-editor.js"
+		},
 		"./keybindings": {
 			"source": "./src/keybindings.ts",
 			"types": "./dist/keybindings.d.ts",

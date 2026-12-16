@@ -2,7 +2,11 @@
  * The attached client's terminal: it renders the folded state, sends what the user types, and exits with the
  * code that says why the attachment ended.
  */
-import type { ImageContent } from "@earendil-works/pi-ai";
+import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ScrollViewScrollbar, Terminal, WheelScrollLines } from "@earendil-works/pi-tui";
 import {
 	CombinedAutocompleteProvider,
@@ -16,14 +20,15 @@ import {
 import { BlobReader } from "./blobs.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import { AttachClient, type ClientIdentity } from "./client.ts";
-import { copyToClipboard, readClipboardText } from "./clipboard.ts";
-import { readClipboardImage } from "./clipboard-image.ts";
+import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "./clipboard.ts";
+import { extensionForImageMimeType, readClipboardImage } from "./clipboard-image.ts";
 import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "./commands/index.ts";
 import { FooterComponent, parseFooterState } from "./components/footer.ts";
 import { keyText } from "./components/keybinding-hints.ts";
 import { WorkingIndicatorComponent } from "./components/working-indicator.ts";
 import { ClientEditor } from "./editor.ts";
 import { handleExtensionUIRequest } from "./extension-ui.ts";
+import { editInExternalEditor } from "./external-editor.ts";
 import type { AppKeybinding } from "./keybindings.ts";
 import { KeybindingsManager } from "./keybindings-manager.ts";
 import { createInteractiveTui } from "./renderer.ts";
@@ -79,7 +84,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		logDirectory: options.logDirectory,
 		terminal: options.terminal ?? new ProcessTerminal(),
 		onRightClickPaste: () => {
-			void pasteImageFromClipboard();
+			void pasteFromClipboard();
 		},
 		fullscreenCopyOnSelect: options.fullscreenCopyOnSelect,
 		fullscreenWheelScrollLines: options.fullscreenWheelScrollLines,
@@ -95,7 +100,6 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	liveArea.addChild(working);
 	liveArea.addChild(queueRows);
 	const sessionCommands = new Set<string>();
-	const pendingImages: ImageContent[] = [];
 	const keybindings =
 		options.agentDir === undefined ? new KeybindingsManager() : KeybindingsManager.create(options.agentDir);
 	setKeybindings(keybindings);
@@ -119,6 +123,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		"app.message.dequeue": () => void dequeue(),
 		"app.message.copy": () => void runClientCommand("/copy"),
 		"app.session.new": () => void runClientCommand("/new"),
+		"app.editor.external": () => void openExternalEditor(),
 		"app.suspend": () => suspendClient(),
 	};
 	const editor = new ClientEditor(tui, keybindings, {
@@ -129,7 +134,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			client.send({ type: "follow_up", message: text });
 		},
 		onPasteImage: () => {
-			void pasteImageFromClipboard();
+			void pasteFromClipboard();
 		},
 		onDetach: () => {
 			client.close();
@@ -254,8 +259,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		editor.addToHistory(text);
 		const outcome = await executeCommand(parseCommandInput(text), host);
 		if (outcome.kind === "prompt") {
-			const images = pendingImages.splice(0, pendingImages.length);
-			client.send({ type: "prompt", message: outcome.text, ...(images.length > 0 ? { images } : {}) });
+			client.send({ type: "prompt", message: outcome.text });
 			return;
 		}
 		if (outcome.kind === "detach") {
@@ -267,24 +271,44 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		}
 	}
 
-	/** Ctrl+V: an image joins the next prompt, plain text lands in the editor. */
-	async function pasteImageFromClipboard(): Promise<void> {
-		const image = await readClipboardImage();
-		if (image === null) {
+	/** Ctrl+V: clipboard files become paths, clipboard images a temp image path, text lands as typed. */
+	async function pasteFromClipboard(): Promise<void> {
+		try {
+			const filePaths = await readClipboardFilePaths();
+			if (filePaths !== null && filePaths.length > 0) {
+				if (filePaths.some((filePath) => /\p{Cc}/u.test(filePath))) {
+					throw new Error("Clipboard file path contains control characters");
+				}
+				const paths = editor.getText().trimStart().startsWith("!")
+					? filePaths.map(quoteIfNeeded).join(" ")
+					: filePaths.join("\n");
+				const cursor = editor.getCursor();
+				const currentLine = editor.getText().split("\n")[cursor.line] ?? "";
+				const characterBefore = cursor.col > 0 ? currentLine[cursor.col - 1] : "";
+				const characterAfter = currentLine[cursor.col];
+				const leading = characterBefore && !/\s/.test(characterBefore) ? " " : "";
+				const trailing = characterAfter && !/\s/.test(characterAfter) ? " " : "";
+				editor.insertTextAtCursor(`${leading}${paths}${trailing}`);
+				tui.requestRender();
+				return;
+			}
+			const image = await readClipboardImage();
+			if (image !== null) {
+				const extension = extensionForImageMimeType(image.mimeType) ?? "png";
+				const filePath = join(tmpdir(), `pi-clipboard-${randomUUID()}.${extension}`);
+				writeFileSync(filePath, Buffer.from(image.bytes));
+				editor.insertTextAtCursor(filePath);
+				tui.requestRender();
+				return;
+			}
 			const text = await readClipboardText();
 			if (text !== null && text.length > 0) {
 				editor.insertTextAtCursor(text);
 				tui.requestRender();
 			}
-			return;
+		} catch (error) {
+			addNote(`Error: Failed to paste from clipboard: ${error instanceof Error ? error.message : String(error)}`);
 		}
-		pendingImages.push({
-			type: "image",
-			data: Buffer.from(image.bytes).toString("base64"),
-			mimeType: image.mimeType,
-		});
-		editor.insertTextAtCursor(`[Image #${pendingImages.length}] `);
-		tui.requestRender();
 	}
 
 	/** Runs a built-in command from a keybinding the way typing it would. */
@@ -351,6 +375,24 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			);
 		} catch (error) {
 			addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	/** Ctrl+G: opens the prompt in $VISUAL/$EDITOR (nano on Unix, notepad on Windows) and resumes the TUI. */
+	async function openExternalEditor(): Promise<void> {
+		const command = process.env.VISUAL || process.env.EDITOR || (process.platform === "win32" ? "notepad" : "nano");
+		const content = editor.getExpandedText();
+		tui.stop();
+		try {
+			const result = await editInExternalEditor({ command, content });
+			if (result.status === "complete") {
+				editor.setText(result.content);
+			} else {
+				addNote(result.message);
+			}
+		} finally {
+			tui.start();
+			tui.requestRender(true);
 		}
 	}
 
@@ -428,6 +470,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		footerTimer = timer;
 	}
 
+	let historyEpoch = -1;
 	const blobs = new BlobReader();
 	const view = new TranscriptView({
 		container: transcript,
@@ -436,6 +479,14 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		blobs,
 	});
 	client.onState((next) => {
+		if (next.snapshotEpoch !== historyEpoch) {
+			historyEpoch = next.snapshotEpoch;
+			for (const message of next.messages) {
+				if (message.role !== "user") continue;
+				const text = userHistoryText(message.content);
+				if (text.length > 0) editor.addToHistory(text);
+			}
+		}
 		view.update(next);
 		working.setStreaming(next.session.isStreaming);
 		queueRows.clear();
@@ -519,6 +570,24 @@ function readSessionCommands(data: unknown): Array<{ name: string; description?:
 		});
 	}
 	return commands;
+}
+
+/** Shell-quotes a pasted path for `!` bash mode, as the interactive mode does. */
+function quoteIfNeeded(value: string): string {
+	if (value.length > 0 && !/[^a-zA-Z0-9_\-./~:@]/.test(value)) {
+		return value;
+	}
+	return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The text a stored user message contributes to Up/Down history, as the interactive mode seeds it. */
+function userHistoryText(content: Extract<AgentMessage, { role: "user" }>["content"]): string {
+	if (typeof content === "string") return content;
+	return content
+		.filter((block): block is { type: "text"; text: string } => block.type === "text")
+		.map((block) => block.text)
+		.join("")
+		.trim();
 }
 
 /** The server's reply to `clear_queue`: both queues as plain text arrays. */

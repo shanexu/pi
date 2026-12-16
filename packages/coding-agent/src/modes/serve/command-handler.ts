@@ -6,6 +6,7 @@
  */
 import type { Command, SlashCommand } from "@earendil-works/pi-protocol";
 import type { AgentSession } from "../../core/agent-session.ts";
+import { prefixAutocompleteDescription } from "../../core/autocomplete-description.ts";
 import { buildFooterState } from "./footer.ts";
 
 /** What a command needs from the process it runs in. */
@@ -328,7 +329,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 			for (const registered of session.extensionRunner.getRegisteredCommands()) {
 				commands.push({
 					name: registered.invocationName,
-					description: registered.description,
+					description: prefixAutocompleteDescription(registered.description, registered.sourceInfo),
 					source: "extension",
 					sourceInfo: registered.sourceInfo,
 				});
@@ -337,7 +338,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 			for (const template of session.promptTemplates) {
 				commands.push({
 					name: template.name,
-					description: template.description,
+					description: prefixAutocompleteDescription(template.description, template.sourceInfo),
 					source: "prompt",
 					sourceInfo: template.sourceInfo,
 				});
@@ -346,7 +347,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 			for (const skill of session.resourceLoader.getSkills().skills) {
 				commands.push({
 					name: `skill:${skill.name}`,
-					description: skill.description,
+					description: prefixAutocompleteDescription(skill.description, skill.sourceInfo),
 					source: "skill",
 					sourceInfo: skill.sourceInfo,
 				});

@@ -56,8 +56,9 @@ The prompt editor also provides:
 
 - `!cmd` runs a shell command and keeps its output out of the model's context; `!!cmd` runs it and sends the result to the model.
 - `@` completes file paths from the session's working directory and `/` completes slash commands, including commands the session registers. `fd` powers the file walk; when the launcher cannot find it, `@` completes nothing.
-- `Up` and `Down` recall prompts sent in this attachment.
-- `Ctrl+V` pastes an image from the clipboard as an attachment, or text when the clipboard holds no image. An attached image is sent once and then cleared.
+- `Up` and `Down` recall prompts sent in this attachment, starting with the session's earlier user messages.
+- `Ctrl+V` pastes copied files as quoted paths in `!` bash mode and newline-separated paths otherwise, saves a copied image to a temp file and inserts its path, or inserts plain text from the clipboard.
+- `Ctrl+G` opens the current prompt in `$VISUAL`/`$EDITOR` (nano, or notepad on Windows) and puts the saved text back on return.
 
 ## Compatibility
 
