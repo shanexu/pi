@@ -49,6 +49,20 @@ describe("dispatchCommand", () => {
 		expect(work).toHaveLength(1);
 	});
 
+	it("answers get_footer with the footer state", async () => {
+		harness = await createHarness();
+
+		const outcome = await dispatchCommand(context(harness), { id: "footer", type: "get_footer" });
+
+		expect(outcome.kind).toBe("reply");
+		if (outcome.kind !== "reply") return;
+		expect(outcome.data).toMatchObject({
+			thinkingLevel: "off",
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
+			autoCompactEnabled: true,
+		});
+	});
+
 	it("answers a reply command with its data", async () => {
 		harness = await createHarness();
 

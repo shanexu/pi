@@ -21,12 +21,31 @@ export type WireEntry =
 			type: "custom_message";
 			customType: string;
 			content: string | (TextContent | ImageContent)[];
+			details?: unknown;
 			display: boolean;
+	  })
+	| (WireEntryBase & {
+			type: "custom";
+			customType: string;
+			data?: unknown;
 	  });
+
+/** A tool result or partial result as it rides the wire: its blocks plus the details a renderer reads. */
+export interface WireToolResult {
+	content: (TextContent | ImageContent)[];
+	details?: unknown;
+	isError?: boolean;
+	durationMs?: number;
+}
 
 export interface InFlightTool {
 	toolCallId: string;
 	toolName: string;
+	/** The validated call arguments the call renderer draws. */
+	args?: unknown;
+	/** The latest partial result while the tool runs; absent until the first update. */
+	partialResult?: WireToolResult;
+	/** The partial result's text blocks joined, for renderers that show plain text. */
 	text: string;
 }
 

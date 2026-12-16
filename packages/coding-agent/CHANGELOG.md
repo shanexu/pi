@@ -10,7 +10,7 @@
 ### Added
 
 - Added a session server: a session can run in one process and take its terminal from another over a Unix socket. Plain `pi` starts both in one process, `pi serve` prints the socket path, and `pi attach <session-id>` or `pi attach --socket <path>` connects from another terminal. One client at a time, detach and reattach with a fresh snapshot instead of a replayed event stream
-- Added `@earendil-works/pi-tui-client`, the terminal client for a served session: transcript rendering, prompt editor, status line, and the extension UI requests a terminal can answer (`select`, `confirm`, `input`, `editor`, notifications, status rows, widgets, title, editor prefill)
+- Added `@earendil-works/pi-tui-client`, the terminal client for a served session: transcript rendering, prompt editor, footer, working indicator, queued message rows, and the extension UI requests a terminal can answer (`select`, `confirm`, `input`, `editor`, notifications, status rows, widgets, title, editor prefill)
 - Added `@earendil-works/pi-protocol`, the versioned record definitions for the handshake, snapshot, commands, responses, session events, extension UI requests, and per-session socket paths
 
 ### Changed

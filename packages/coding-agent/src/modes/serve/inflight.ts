@@ -6,7 +6,7 @@
  * the output of tools that are still executing.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { InFlightState, InFlightTool } from "@earendil-works/pi-protocol";
+import type { InFlightState, InFlightTool, WireToolResult } from "@earendil-works/pi-protocol";
 import type { AgentSessionEvent } from "../../core/agent-session.ts";
 
 /** The text of a tool result: its text blocks joined, images skipped. The event types carry it as `any`. */
@@ -44,13 +44,21 @@ export class InFlightTracker {
 				this.contentIndex = lastContentIndex(event.message);
 				break;
 			case "tool_execution_start":
-				this.tools.set(event.toolCallId, { toolCallId: event.toolCallId, toolName: event.toolName, text: "" });
+				this.tools.set(event.toolCallId, {
+					toolCallId: event.toolCallId,
+					toolName: event.toolName,
+					args: event.args,
+					text: "",
+				});
 				break;
 			case "tool_execution_update":
 				// An update can arrive without a preceding start when a client attached mid-tool.
 				this.tools.set(event.toolCallId, {
 					toolCallId: event.toolCallId,
 					toolName: event.toolName,
+					args: event.args,
+					// The agent loop types a partial result as any; renderers expect content plus details.
+					partialResult: event.partialResult as WireToolResult | undefined,
 					text: textFromToolResult(event.partialResult),
 				});
 				break;

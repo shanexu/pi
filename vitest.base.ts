@@ -38,6 +38,7 @@ export const workspaceSourcePaths = {
 	agentIndex: fileURLToPath(new URL("./packages/agent/src/index.ts", import.meta.url)),
 	protocolIndex: fileURLToPath(new URL("./packages/protocol/src/index.ts", import.meta.url)),
 	tuiClientIndex: fileURLToPath(new URL("./packages/tui-client/src/index.ts", import.meta.url)),
+	tuiClientSrc: fileURLToPath(new URL("./packages/tui-client/src", import.meta.url)),
 	tuiClientTheme: fileURLToPath(new URL("./packages/tui-client/src/theme/theme.ts", import.meta.url)),
 	tuiClientThemeSchema: fileURLToPath(new URL("./packages/tui-client/src/theme/theme-schema.ts", import.meta.url)),
 	tuiClientSystemTheme: fileURLToPath(new URL("./packages/tui-client/src/theme/system-theme.ts", import.meta.url)),

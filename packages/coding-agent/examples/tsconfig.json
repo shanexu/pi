@@ -178,6 +178,26 @@
 			"@earendil-works/pi-protocol": [
 				"../../../packages/protocol/src/index.ts"
 			],
+			"@earendil-works/pi-tui-client": [
+				"../../../packages/tui-client/src/index.ts"
+			],
+			"@earendil-works/pi-tui-client/theme": [
+				"../../../packages/tui-client/src/theme/theme.ts"
+			],
+			"@earendil-works/pi-tui-client/theme-schema": [
+				"../../../packages/tui-client/src/theme/theme-schema.ts"
+			],
+			"@earendil-works/pi-tui-client/theme/syntax-highlight": [
+				"../../../packages/tui-client/src/theme/syntax-highlight.ts"
+			],
+			"@earendil-works/pi-tui-client/theme/system-theme": [
+				"../../../packages/tui-client/src/theme/system-theme.ts"
+			],
+			"@earendil-works/pi-tui-client/*": [
+				"../../../packages/tui-client/src/*.ts",
+				"../../../packages/tui-client/src/*/index.ts",
+				"../../../packages/tui-client/src/*"
+			],
 			"@earendil-works/pi-coding-agent": [
 				"../../../packages/coding-agent/src/index.ts"
 			],

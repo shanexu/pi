@@ -91,7 +91,7 @@ describe("attached client parity", () => {
 			client: { name: "parity", version: "0" },
 		});
 
-		await waitFor(() => transcript(terminal).includes("idle"));
+		await waitFor(() => transcript(terminal).includes("faux-reasoner"));
 		terminal.sendInput("hi there");
 		terminal.sendInput("\r");
 		await waitFor(() => transcript(terminal).includes("all done"));
@@ -143,7 +143,7 @@ describe("attached client parity", () => {
 			client: { name: "parity", version: "0" },
 		});
 
-		await waitFor(() => transcript(terminal).includes("idle"));
+		await waitFor(() => transcript(terminal).includes("faux-1"));
 		terminal.sendInput("/help");
 		terminal.sendInput("\r");
 		await waitFor(() => transcript(terminal).includes("not in the attached client yet"));

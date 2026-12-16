@@ -4,6 +4,7 @@
 export * from "./commands.ts";
 export * from "./events.ts";
 export * from "./extension-ui.ts";
+export * from "./footer.ts";
 export type {
 	BashExecutionMessage,
 	BranchSummaryMessage,

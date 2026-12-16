@@ -116,7 +116,15 @@ describe("applyServerRecord", () => {
 				isError: false,
 			},
 		});
-		expect(state.tools.get("t1")).toEqual({ toolCallId: "t1", toolName: "bash", text: "a.txt\nb.txt", done: true });
+		expect(state.tools.get("t1")).toEqual({
+			toolCallId: "t1",
+			toolName: "bash",
+			text: "a.txt\nb.txt",
+			done: true,
+			args: {},
+			partialResult: { content: [{ type: "text", text: "a.txt" }] },
+			result: { content: [{ type: "text", text: "a.txt\nb.txt" }], isError: false },
+		});
 	});
 
 	it("does not append the message the stream already delivered as a persisted entry", () => {
@@ -183,6 +191,9 @@ describe("fixture replay", () => {
 			toolName: "bash",
 			text: "a.txt\nb.txt\nc.txt",
 			done: true,
+			args: { command: "ls" },
+			partialResult: { content: [{ type: "text", text: "a.txt\nb.txt" }] },
+			result: { content: [{ type: "text", text: "a.txt\nb.txt\nc.txt" }], isError: false, durationMs: 12 },
 		});
 		expect(state.session.entries).toHaveLength(2);
 	});

@@ -6,6 +6,7 @@
  */
 import type { Command, SlashCommand } from "@earendil-works/pi-protocol";
 import type { AgentSession } from "../../core/agent-session.ts";
+import { buildFooterState } from "./footer.ts";
 
 /** What a command needs from the process it runs in. */
 export interface CommandContext {
@@ -99,6 +100,10 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		// =================================================================
 		// State
 		// =================================================================
+
+		case "get_footer": {
+			return { kind: "reply", data: buildFooterState(session) };
+		}
 
 		case "get_state": {
 			return {

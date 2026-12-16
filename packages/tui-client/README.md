@@ -15,6 +15,8 @@ Running `pi` in a terminal starts the server and this client in one process, so 
 - `AttachClient` is the protocol client under it: it connects, folds the stream into `RenderState`, and reports state and record listeners.
 - `ClientEditor` is the prompt editor: Enter sends, Escape aborts, Escape twice or Ctrl+D on an empty editor detaches.
 - `handleExtensionUIRequest` draws the extension dialogs and fire-and-forget effects an attached terminal supports.
+- The transcript renders the same entries as the in-process interactive mode: user and assistant messages, thinking blocks, tool call and result rows keyed by `toolCallId`, bash execution blocks, compaction and branch summaries, custom messages and entries, skill invocations, images resolved through the session's blob store, and notices.
+- The footer (`src/components/footer.ts`) draws the directory, git branch, session name, token and cost totals, latest cache hit rate, context percentage, model and routed model from the `FooterState` the server answers to `get_footer`. `WorkingIndicatorComponent` shows the spinner row while the session streams, and the rows above the editor list steering and follow-up messages waiting in the queue.
 - The command layer (`src/commands/`) parses what the user types, runs the built-in commands the server's records support, sends everything else, and never lets a command reach the model as text.
 - `CombinedAutocompleteProvider` completes `/` from the client's built-ins plus the session's own commands and `@` from files in the session's working directory; the launcher passes the `fd` binary (`fdPath`) that powers the file walk.
 

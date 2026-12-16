@@ -50,6 +50,11 @@ function fakeRuntime(): {
 		model: { provider: "test", id: "test-model" },
 		thinkingLevel: "off",
 		isStreaming: false,
+		state: { model: { provider: "test", id: "test-model", reasoning: false } },
+		autoCompactionEnabled: false,
+		routedModel: undefined,
+		modelRuntime: { isUsingSubscription: () => false, getAvailableSnapshot: () => [{ provider: "test" }] },
+		getContextUsage: () => undefined,
 		getSteeringMessages: () => [],
 		getFollowUpMessages: () => [],
 		getLastAssistantText: () => "the answer",
@@ -60,7 +65,7 @@ function fakeRuntime(): {
 		bindExtensions: async (options: { uiContext?: ExtensionUIContext }) => {
 			ui = options.uiContext;
 		},
-		sessionManager: { getEntries: () => [], getCwd: () => "/tmp" },
+		sessionManager: { getEntries: () => [], getCwd: () => "/tmp", getSessionName: () => undefined },
 		prompt: async (text: string) => {
 			prompts.push(text);
 			for (const subscriber of subscribers) {
@@ -158,7 +163,7 @@ describe("attach client over a socket", () => {
 			signal: abort.signal,
 			client: { name: "attach-test", version: "0" },
 		});
-		await waitFor(() => terminal.getViewport().join("\n").includes("test/test-model"));
+		await waitFor(() => terminal.getViewport().join("\n").includes("test-model"));
 		abort.abort();
 		await expect(exiting).resolves.toBe(0);
 	});
@@ -194,7 +199,7 @@ describe("attach client over a socket", () => {
 			signal: abort.signal,
 			client: { name: "attach-test", version: "0" },
 		});
-		await waitFor(() => terminal.getViewport().join("\n").includes("test/test-model"));
+		await waitFor(() => terminal.getViewport().join("\n").includes("test-model"));
 		abort.abort();
 		await expect(exiting).resolves.toBe(0);
 	});

@@ -15,6 +15,7 @@ export type Command =
 	| { id?: string; type: "new_session"; parentSession?: string }
 	// State
 	| { id?: string; type: "get_state" }
+	| { id?: string; type: "get_footer" }
 	// Model
 	| { id?: string; type: "set_model"; provider: string; modelId: string }
 	| { id?: string; type: "cycle_model" }

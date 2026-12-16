@@ -5,7 +5,7 @@
  * dropped, image bytes become blob references, and the running turn comes from the in-flight tracker.
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { SessionState, WireEntry } from "@earendil-works/pi-protocol";
+import type { SessionState, WireEntry, WireToolResult } from "@earendil-works/pi-protocol";
 import type { BlobStore } from "../../core/blob-store.ts";
 import { mapImages, mapMessageImages } from "../../core/message-images.ts";
 import type { SessionEntry } from "../../core/session-manager.ts";
@@ -43,12 +43,21 @@ export function toWireEntry(entry: SessionEntry, blobs?: BlobStore): WireEntry |
 			return { ...base, type: "compaction", summary: entry.summary, tokensBefore: entry.tokensBefore };
 		case "branch_summary":
 			return { ...base, type: "branch_summary", fromId: entry.fromId, summary: entry.summary };
+		case "custom":
+			return { ...base, type: "custom", customType: entry.customType, data: entry.data };
 		case "custom_message": {
 			const content =
 				typeof entry.content === "string" || !blobs
 					? entry.content
 					: mapImages(entry.content, (block) => blobs.externalize(block));
-			return { ...base, type: "custom_message", customType: entry.customType, content, display: entry.display };
+			return {
+				...base,
+				type: "custom_message",
+				customType: entry.customType,
+				content,
+				...(entry.details === undefined ? {} : { details: entry.details }),
+				display: entry.display,
+			};
 		}
 		default:
 			// usage, label, session_info and context_edit exist for persistence and tooling, not for rendering.
@@ -85,7 +94,19 @@ export function buildSessionState(
 		const message = inFlightState.message
 			? mapMessageImages(inFlightState.message, (content) => mapImages(content, (block) => blobs.externalize(block)))
 			: undefined;
-		state.inFlight = message ? { ...inFlightState, message } : inFlightState;
+		const tools = inFlightState.tools.map((tool) => {
+			const partialResult = tool.partialResult ? externalizeToolResult(tool.partialResult, blobs) : undefined;
+			return partialResult ? { ...tool, partialResult } : tool;
+		});
+		state.inFlight = { ...inFlightState, ...(message ? { message } : {}), tools };
 	}
 	return state;
+}
+
+/** Replaces the image bytes in a tool's partial result with blob references, keeping its text and details. */
+function externalizeToolResult(result: WireToolResult, blobs: BlobStore): WireToolResult {
+	return {
+		...result,
+		content: mapImages(result.content, (block) => blobs.externalize(block)),
+	};
 }

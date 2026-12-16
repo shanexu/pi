@@ -30,7 +30,7 @@ A new attachment receives a snapshot first and only the events after it. Events 
 
 ## What an attached client shows
 
-The attached client renders the transcript (user, assistant, thinking, tool rows), the prompt editor, the model and thinking status, and extension UI requests it can draw: `select`, `confirm`, `input`, and `editor` dialogs, notifications, status rows, widgets, title changes, and editor prefill. Terminal-only behavior of the interactive mode, such as shell escapes and session switching via the full palette, is not part of the attached client yet.
+The attached client renders the transcript (user and assistant messages, thinking blocks, tool rows with results, bash executions, compaction and branch summaries, custom messages, skill invocations, and images from the session's blob store), the prompt editor, the two-line footer (directory, branch, session name, token and cost totals, cache hit rate, context percentage, model), a working spinner while the session streams, queued steering and follow-up rows above the editor, and extension UI requests it can draw: `select`, `confirm`, `input`, and `editor` dialogs, notifications, status rows, widgets, title changes, and editor prefill. The footer state is served by `get_footer`. Terminal-only behavior of the interactive mode, such as shell escapes and session switching via the full palette, is not part of the attached client yet.
 
 ## Commands and input help
 

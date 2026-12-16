@@ -3,7 +3,7 @@
  * event at a time, rejecting holes so a missing event never silently shifts the transcript.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ServerRecord, SessionEvent, SessionState, WireEntry } from "@earendil-works/pi-protocol";
+import type { ServerRecord, SessionEvent, SessionState, WireEntry, WireToolResult } from "@earendil-works/pi-protocol";
 
 /** A tool row the transcript shows while it runs, and after it finishes. */
 export interface RenderTool {
@@ -11,15 +11,27 @@ export interface RenderTool {
 	toolName: string;
 	text: string;
 	done: boolean;
+	/** The validated call arguments once the tool started. */
+	args?: unknown;
+	/** The latest partial output while the tool runs. */
+	partialResult?: WireToolResult;
+	/** The final output a `tool_execution_end` carried. */
+	result?: WireToolResult;
 }
 
 /** Everything a renderer needs besides the theme. */
 export interface RenderState {
 	session: SessionState;
 	messages: AgentMessage[];
+	/** The message the stream is delivering; cleared when its entry persists it. */
+	live?: AgentMessage;
+	/** Whether the live message has ended rather than still streaming. */
+	liveFinalized: boolean;
 	tools: Map<string, RenderTool>;
 	queue: { steering: string[]; followUp: string[] };
 	lastSeq: number;
+	/** Counts snapshots; a change means the transcript must be rebuilt from scratch. */
+	snapshotEpoch: number;
 }
 
 /** Starts from a snapshot: the transcript is the message entries in order, tools are its in-flight rows. */
@@ -31,21 +43,26 @@ export function stateFromSnapshot(state: SessionState): RenderState {
 			toolName: tool.toolName,
 			text: tool.text,
 			done: false,
+			...(tool.args === undefined ? {} : { args: tool.args }),
+			...(tool.partialResult === undefined ? {} : { partialResult: tool.partialResult }),
 		});
 	}
 	return {
 		session: state,
 		messages: state.entries.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
+		...(state.inFlight?.message === undefined ? {} : { live: state.inFlight.message }),
+		liveFinalized: false,
 		tools,
 		queue: { steering: [...state.queue.steering], followUp: [...state.queue.followUp] },
 		lastSeq: 0,
+		snapshotEpoch: 0,
 	};
 }
 
 /** Applies one server record; a snapshot replaces the state, an event advances it, a gap throws. */
 export function applyServerRecord(state: RenderState, record: ServerRecord): RenderState {
 	if (record.type === "state_snapshot") {
-		return { ...stateFromSnapshot(record.state), lastSeq: record.seq };
+		return { ...stateFromSnapshot(record.state), lastSeq: record.seq, snapshotEpoch: state.snapshotEpoch + 1 };
 	}
 	const seq = "seq" in record ? record.seq : undefined;
 	if (seq === undefined) {
@@ -74,33 +91,72 @@ function applySessionEvent(state: RenderState, event: SessionEvent): RenderState
 			return {
 				...state,
 				messages: [...state.messages, event.message],
+				live: event.message,
+				liveFinalized: false,
 				session: { ...state.session, isStreaming: true },
 			};
 		case "message_update": {
 			const messages = replaceLastMessage(state.messages, event.message);
-			return { ...state, messages, session: { ...state.session, isStreaming: true } };
+			return {
+				...state,
+				messages,
+				live: event.message,
+				liveFinalized: false,
+				session: { ...state.session, isStreaming: true },
+			};
 		}
 		case "message_end": {
 			const messages = replaceLastMessage(state.messages, event.message);
 			const { inFlight: _inFlight, ...session } = state.session;
-			return { ...state, messages, session: { ...session, isStreaming: true } };
+			return {
+				...state,
+				messages,
+				live: event.message,
+				liveFinalized: true,
+				session: { ...session, isStreaming: true },
+			};
 		}
-		case "tool_execution_start":
-			return withTool(state, { toolCallId: event.toolCallId, toolName: event.toolName, text: "", done: false });
-		case "tool_execution_update":
+		case "tool_execution_start": {
+			const existing = state.tools.get(event.toolCallId);
 			return withTool(state, {
+				...existing,
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
-				text: resultText(event.partialResult, state.tools.get(event.toolCallId)?.text ?? ""),
+				args: event.args,
+				text: existing?.text ?? "",
 				done: false,
 			});
-		case "tool_execution_end":
+		}
+		case "tool_execution_update": {
+			const existing = state.tools.get(event.toolCallId);
+			// The agent loop types a partial result as any; renderers expect content plus details.
+			const partialResult = event.partialResult as WireToolResult | undefined;
 			return withTool(state, {
+				...existing,
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
-				text: resultText(event.result, state.tools.get(event.toolCallId)?.text ?? ""),
+				args: event.args,
+				...(partialResult === undefined ? {} : { partialResult }),
+				text: resultText(event.partialResult, existing?.text ?? ""),
+				done: false,
+			});
+		}
+		case "tool_execution_end": {
+			const existing = state.tools.get(event.toolCallId);
+			return withTool(state, {
+				...existing,
+				toolCallId: event.toolCallId,
+				toolName: event.toolName,
+				result: {
+					content: Array.isArray(event.result?.content) ? event.result.content : [],
+					...(event.result?.details === undefined ? {} : { details: event.result.details }),
+					isError: event.isError,
+					...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
+				},
+				text: resultText(event.result, existing?.text ?? ""),
 				done: true,
 			});
+		}
 		case "queue_update":
 			return { ...state, queue: { steering: [...event.steering], followUp: [...event.followUp] } };
 		case "entry_appended":
@@ -145,11 +201,18 @@ function withStreaming(state: RenderState, isStreaming: boolean): RenderState {
  */
 function appendEntry(state: RenderState, entry: WireEntry): RenderState {
 	const known = entry.type === "message" && isLastMessage(state.messages, entry.message);
-	return {
+	const persistedLive =
+		entry.type === "message" && state.live !== undefined && isLastMessage([state.live], entry.message);
+	const next: RenderState = {
 		...state,
 		session: { ...state.session, entries: [...state.session.entries, entry] },
 		messages: entry.type === "message" && !known ? [...state.messages, entry.message] : state.messages,
 	};
+	if (persistedLive) {
+		delete next.live;
+		next.liveFinalized = false;
+	}
+	return next;
 }
 
 /** Whether the transcript already ends with this message, judged by what survives the wire. */

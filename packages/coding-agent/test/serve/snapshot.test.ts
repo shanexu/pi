@@ -38,7 +38,15 @@ describe("InFlightTracker", () => {
 
 		expect(tracker.toState()).toMatchObject({
 			contentIndex: 0,
-			tools: [{ toolCallId: "t1", toolName: "bash", text: "line 1" }],
+			tools: [
+				{
+					toolCallId: "t1",
+					toolName: "bash",
+					args: {},
+					text: "line 1",
+					partialResult: { content: [{ type: "text", text: "line 1" }] },
+				},
+			],
 		});
 	});
 
@@ -118,5 +126,50 @@ describe("buildSessionState", () => {
 		expect(state.thinkingLevel).toBe("high");
 		expect(state.queue).toEqual({ steering: ["steer"], followUp: [] });
 		expect(state.inFlight).toBeUndefined();
+	});
+
+	it("carries custom entries and externalizes images in a running tool's partial result", () => {
+		const session = SessionManager.inMemory();
+		const customId = session.appendCustomEntry("my-extension", { step: 1 });
+		const data = Buffer.alloc(4096, 7).toString("base64");
+		const tracker = new InFlightTracker();
+		tracker.observe({
+			type: "tool_execution_start",
+			toolCallId: "t1",
+			toolName: "read",
+			args: { path: "a.png" },
+		} as never);
+		tracker.observe({
+			type: "tool_execution_update",
+			toolCallId: "t1",
+			toolName: "read",
+			args: { path: "a.png" },
+			partialResult: { content: [{ type: "image", data, mimeType: "image/png" }], details: { n: 1 } },
+		} as never);
+
+		const state = buildSessionState(
+			{
+				sessionId: "s1",
+				sessionFile: undefined,
+				sessionName: undefined,
+				model: undefined,
+				thinkingLevel: "off",
+				isStreaming: true,
+				getSteeringMessages: () => [],
+				getFollowUpMessages: () => [],
+				sessionManager: session,
+			},
+			tracker,
+			newStore(),
+		);
+
+		expect(state.entries).toContainEqual(
+			expect.objectContaining({ id: customId, type: "custom", customType: "my-extension", data: { step: 1 } }),
+		);
+		const tool = state.inFlight?.tools[0];
+		expect(tool?.args).toEqual({ path: "a.png" });
+		expect(tool?.partialResult?.details).toEqual({ n: 1 });
+		expect(JSON.stringify(tool?.partialResult)).toContain("blob:sha256:");
+		expect(JSON.stringify(tool?.partialResult)).not.toContain(data);
 	});
 });

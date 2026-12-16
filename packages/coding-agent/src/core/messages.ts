@@ -13,6 +13,7 @@ import type {
 	CompactionSummaryMessage,
 	CustomMessage,
 } from "@earendil-works/pi-protocol";
+import { bashTruncationNote } from "@earendil-works/pi-tui-client/bash-truncation-note";
 
 export const COMPACTION_SUMMARY_PREFIX = `The conversation history before this point was compacted into the following summary:
 
@@ -57,12 +58,7 @@ export function bashExecutionToText(msg: BashExecutionMessage): string {
 	return text;
 }
 
-/** What a truncated bash execution says about its full output: where it is, or why it could not be saved. */
-export function bashTruncationNote(msg: Pick<BashExecutionMessage, "fullOutputPath" | "fullOutputError">): string {
-	if (msg.fullOutputPath) return `Output truncated. Full output: ${msg.fullOutputPath}`;
-	if (msg.fullOutputError) return `Output truncated. Could not save the full output: ${msg.fullOutputError}`;
-	return "Output truncated";
-}
+export { bashTruncationNote };
 
 export function createBranchSummaryMessage(summary: string, fromId: string, timestamp: string): BranchSummaryMessage {
 	return {

@@ -1,0 +1,566 @@
+/**
+ * Draws the transcript from the folded render state: persisted entries in order, the message the stream
+ * is delivering, and the tool rows that run in between. Components are created once and updated in place;
+ * a state snapshot replaces the whole transcript.
+ */
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { AssistantMessage, ImageContent, TextContent, ToolResultMessage } from "@earendil-works/pi-ai";
+import type { WireEntry, WireToolResult } from "@earendil-works/pi-protocol";
+import type { Container, TUI } from "@earendil-works/pi-tui";
+import { Spacer } from "@earendil-works/pi-tui";
+import type { BlobReader } from "./blobs.ts";
+import { AssistantMessageComponent } from "./components/assistant-message.ts";
+import { BashExecutionComponent } from "./components/bash-execution.ts";
+import { BranchSummaryMessageComponent } from "./components/branch-summary-message.ts";
+import { CompactionSummaryMessageComponent } from "./components/compaction-summary-message.ts";
+import { CustomMessageComponent } from "./components/custom-message.ts";
+import { SkillInvocationMessageComponent } from "./components/skill-invocation-message.ts";
+import { ToolExecutionComponent } from "./components/tool-execution.ts";
+import { UserMessageComponent } from "./components/user-message.ts";
+import { parseSkillBlock } from "./skill-block.ts";
+import type { RenderState } from "./state.ts";
+import { withBuiltInRenderers } from "./tools/renderers/index.ts";
+import type { TruncationResult } from "./tools/truncate.ts";
+
+export interface TranscriptOptions {
+	/** The container the view owns: entries, live messages and tool rows are its children in order. */
+	container: Container;
+	/** The TUI tool rows and bash blocks redraw through. */
+	ui: TUI;
+	/** The session directory relative tool arguments resolve against. */
+	cwd: string;
+	blobs?: BlobReader;
+	outputPad?: number;
+	showImages?: boolean;
+	imageWidthCells?: number;
+	/** Whether tool output starts expanded; defaults to collapsed, as in the interactive mode. */
+	expanded?: boolean;
+	hideThinkingBlock?: boolean;
+	hiddenThinkingLabel?: string;
+}
+
+/** One rendered tool call: its component and the last inputs applied to it. */
+interface ToolRow {
+	component: ToolExecutionComponent;
+	toolName: string;
+	args?: unknown;
+	argsComplete: boolean;
+	started: boolean;
+	partial?: WireToolResult;
+	result?: WireToolResult;
+	/** Whether a persisted tool result message already set this row's final output. */
+	entryResultApplied: boolean;
+}
+
+/** What the view tracks for the message the stream is delivering. */
+interface LiveMessage {
+	key: string;
+	message: AgentMessage;
+	applied?: AgentMessage;
+	partial?: boolean;
+	userRendered?: boolean;
+	customRendered?: boolean;
+	assistant?: AssistantMessageComponent;
+}
+
+export class TranscriptView {
+	private readonly container: Container;
+	private readonly ui: TUI;
+	private readonly blobs: BlobReader | undefined;
+	private readonly outputPad: number;
+	private readonly showImages: boolean;
+	private readonly imageWidthCells: number;
+	private readonly expanded: boolean;
+	private readonly hideThinkingBlock: boolean;
+	private readonly hiddenThinkingLabel: string;
+	private cwd: string;
+	private epoch = -1;
+	private processedEntries = 0;
+	private readonly tools = new Map<string, ToolRow>();
+	private live: LiveMessage | undefined;
+
+	constructor(options: TranscriptOptions) {
+		this.container = options.container;
+		this.ui = options.ui;
+		this.cwd = options.cwd;
+		this.blobs = options.blobs;
+		this.outputPad = options.outputPad ?? 1;
+		this.showImages = options.showImages ?? true;
+		this.imageWidthCells = options.imageWidthCells ?? 60;
+		this.expanded = options.expanded ?? false;
+		this.hideThinkingBlock = options.hideThinkingBlock ?? false;
+		this.hiddenThinkingLabel = options.hiddenThinkingLabel ?? "Thinking...";
+	}
+
+	/** Brings the transcript in line with the state: a new snapshot epoch rebuilds it from the entries. */
+	update(state: RenderState): void {
+		if (state.snapshotEpoch !== this.epoch) {
+			this.reset(state);
+		}
+		this.cwd = state.session.session.cwd;
+		this.processEntries(state);
+		this.syncLive(state);
+		this.syncTools(state);
+	}
+
+	private reset(state: RenderState): void {
+		this.epoch = state.snapshotEpoch;
+		this.container.clear();
+		this.tools.clear();
+		this.live = undefined;
+		this.processedEntries = 0;
+	}
+
+	private processEntries(state: RenderState): void {
+		for (let index = this.processedEntries; index < state.session.entries.length; index++) {
+			this.addEntry(state.session.entries[index]);
+		}
+		this.processedEntries = state.session.entries.length;
+	}
+
+	/** Renders one persisted entry; a message the live view already drew is adopted, not drawn twice. */
+	private addEntry(entry: WireEntry): void {
+		switch (entry.type) {
+			case "message": {
+				if (this.live !== undefined && sameMessage(this.live.message, entry.message)) {
+					this.live = undefined;
+					return;
+				}
+				this.renderMessage(entry.message, { id: entry.id, timestamp: entry.timestamp });
+				return;
+			}
+			case "compaction": {
+				this.container.addChild(new Spacer(1));
+				const component = new CompactionSummaryMessageComponent(
+					{
+						role: "compactionSummary",
+						summary: entry.summary,
+						tokensBefore: entry.tokensBefore,
+						timestamp: Date.parse(entry.timestamp),
+					},
+					undefined,
+					this.outputPad,
+					[],
+					entry.id,
+					entry.timestamp,
+				);
+				component.setExpanded(this.expanded);
+				this.container.addChild(component);
+				return;
+			}
+			case "branch_summary": {
+				this.container.addChild(new Spacer(1));
+				const component = new BranchSummaryMessageComponent(
+					{
+						role: "branchSummary",
+						summary: entry.summary,
+						fromId: entry.fromId,
+						timestamp: Date.parse(entry.timestamp),
+					},
+					undefined,
+					this.outputPad,
+					[],
+					entry.id,
+					entry.timestamp,
+				);
+				component.setExpanded(this.expanded);
+				this.container.addChild(component);
+				return;
+			}
+			case "custom_message": {
+				if (!entry.display) {
+					return;
+				}
+				this.renderCustomMessage(
+					{
+						role: "custom",
+						customType: entry.customType,
+						content: entry.content,
+						display: entry.display,
+						...(entry.details === undefined ? {} : { details: entry.details }),
+						timestamp: Date.parse(entry.timestamp),
+					},
+					undefined,
+					entry.timestamp,
+				);
+				return;
+			}
+			case "custom":
+				// An extension's entry renderer is a server-side function and does not cross the wire; without one the
+				// interactive mode draws nothing either.
+				return;
+			case "thinking_level_change":
+			case "model_change":
+				return;
+		}
+	}
+
+	/** Draws one message by role; tool results update the row of the call they answer. */
+	private renderMessage(message: AgentMessage, meta?: { id?: string; timestamp?: string }): void {
+		switch (message.role) {
+			case "bashExecution": {
+				const component = new BashExecutionComponent(
+					message.command,
+					this.ui,
+					message.excludeFromContext,
+					this.outputPad,
+				);
+				if (message.output) {
+					component.appendOutput(message.output);
+				}
+				component.setComplete(
+					message.exitCode,
+					message.cancelled,
+					message.truncated ? ({ truncated: true } as TruncationResult) : undefined,
+					message.fullOutputPath,
+					message.fullOutputError,
+				);
+				component.setExpanded(this.expanded);
+				this.container.addChild(component);
+				return;
+			}
+			case "custom": {
+				if (message.display) {
+					this.renderCustomMessage(message, meta?.id, meta?.timestamp);
+				}
+				return;
+			}
+			case "compactionSummary": {
+				this.container.addChild(new Spacer(1));
+				const component = new CompactionSummaryMessageComponent(
+					message,
+					undefined,
+					this.outputPad,
+					[],
+					meta?.id,
+					meta?.timestamp,
+				);
+				component.setExpanded(this.expanded);
+				this.container.addChild(component);
+				return;
+			}
+			case "branchSummary": {
+				this.container.addChild(new Spacer(1));
+				const component = new BranchSummaryMessageComponent(
+					message,
+					undefined,
+					this.outputPad,
+					[],
+					meta?.id,
+					meta?.timestamp,
+				);
+				component.setExpanded(this.expanded);
+				this.container.addChild(component);
+				return;
+			}
+			case "system":
+				return;
+			case "user": {
+				this.renderUserMessage(userText(message.content), meta);
+				return;
+			}
+			case "assistant": {
+				const component = new AssistantMessageComponent(
+					message,
+					this.hideThinkingBlock,
+					undefined,
+					this.hiddenThinkingLabel,
+					this.outputPad,
+					[],
+					meta?.id,
+					meta?.timestamp,
+				);
+				this.container.addChild(component);
+				const errorText = assistantErrorText(message);
+				for (const content of message.content) {
+					if (content.type !== "toolCall") {
+						continue;
+					}
+					const row = this.ensureTool(content.name, content.id, content.arguments);
+					if (errorText !== undefined && row.result === undefined) {
+						row.result = errorResult();
+						row.component.updateResult({ content: [{ type: "text", text: errorText }], isError: true });
+					}
+				}
+				return;
+			}
+			case "toolResult": {
+				this.applyToolResultEntry(message);
+				return;
+			}
+			default: {
+				const _exhaustive: never = message;
+				throw new Error(`unhandled message: ${JSON.stringify(_exhaustive)}`);
+			}
+		}
+	}
+
+	private renderUserMessage(text: string, meta?: { id?: string; timestamp?: string }): void {
+		if (!text) {
+			return;
+		}
+		if (this.container.children.length > 0) {
+			this.container.addChild(new Spacer(1));
+		}
+		const skillBlock = parseSkillBlock(text);
+		if (skillBlock === null) {
+			this.container.addChild(
+				new UserMessageComponent(text, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
+			);
+			return;
+		}
+		const component = new SkillInvocationMessageComponent(
+			skillBlock,
+			undefined,
+			this.outputPad,
+			[],
+			meta?.id,
+			meta?.timestamp,
+		);
+		component.setExpanded(this.expanded);
+		this.container.addChild(component);
+		if (skillBlock.userMessage) {
+			this.container.addChild(new Spacer(1));
+			this.container.addChild(
+				new UserMessageComponent(skillBlock.userMessage, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
+			);
+		}
+	}
+
+	private renderCustomMessage(
+		message: Extract<AgentMessage, { role: "custom" }>,
+		id?: string,
+		timestamp?: string,
+	): void {
+		const component = new CustomMessageComponent(message, undefined, undefined, this.outputPad, [], id, timestamp);
+		component.setExpanded(this.expanded);
+		this.container.addChild(component);
+	}
+
+	/** Applies a finished tool's result message to the row of its call. */
+	private applyToolResultEntry(message: ToolResultMessage): void {
+		const row = this.tools.get(message.toolCallId);
+		if (row === undefined || row.entryResultApplied) {
+			return;
+		}
+		row.entryResultApplied = true;
+		row.component.updateResult({
+			content: this.resolveContent(message.content),
+			details: message.details,
+			isError: message.isError,
+		});
+	}
+
+	/** Creates the component for a tool call once and registers it on the container. */
+	private ensureTool(toolName: string, toolCallId: string, args?: unknown): ToolRow {
+		const existing = this.tools.get(toolCallId);
+		if (existing !== undefined) {
+			return existing;
+		}
+		const component = new ToolExecutionComponent(
+			toolName,
+			toolCallId,
+			args,
+			{
+				showImages: this.showImages,
+				imageWidthCells: this.imageWidthCells,
+				outputPad: this.outputPad,
+			},
+			withBuiltInRenderers(toolName, undefined),
+			this.ui,
+			this.cwd,
+		);
+		component.setExpanded(this.expanded);
+		this.container.addChild(component);
+		const row: ToolRow = {
+			component,
+			toolName,
+			args,
+			argsComplete: false,
+			started: false,
+			entryResultApplied: false,
+		};
+		this.tools.set(toolCallId, row);
+		return row;
+	}
+
+	/** Draws or updates the message the stream is delivering. */
+	private syncLive(state: RenderState): void {
+		const message = state.live;
+		if (message === undefined) {
+			this.live = undefined;
+			return;
+		}
+		const key = `${message.role}:${message.timestamp}`;
+		if (this.live?.key !== key) {
+			this.live = { key, message };
+		}
+		const live = this.live;
+		live.message = message;
+		switch (message.role) {
+			case "user": {
+				if (live.userRendered !== true) {
+					live.userRendered = true;
+					this.renderUserMessage(userText(message.content));
+				}
+				return;
+			}
+			case "custom": {
+				if (live.customRendered !== true) {
+					live.customRendered = true;
+					if (message.display) {
+						this.renderCustomMessage(message);
+					}
+				}
+				return;
+			}
+			case "assistant": {
+				if (live.assistant === undefined) {
+					live.assistant = new AssistantMessageComponent(
+						undefined,
+						this.hideThinkingBlock,
+						undefined,
+						this.hiddenThinkingLabel,
+						this.outputPad,
+					);
+					this.container.addChild(live.assistant);
+				}
+				const partial = !state.liveFinalized;
+				if (live.applied !== message || live.partial !== partial) {
+					live.applied = message;
+					live.partial = partial;
+					live.assistant.updateContent(message, partial);
+				}
+				this.syncLiveToolCalls(message, state);
+				return;
+			}
+			default:
+				return;
+		}
+	}
+
+	/** Adds tool call rows as a streaming assistant message produces them, or updates their arguments. */
+	private syncLiveToolCalls(message: AssistantMessage, state: RenderState): void {
+		const errorText = state.liveFinalized && isErrorStop(message) ? assistantErrorText(message) : undefined;
+		for (const content of message.content) {
+			if (content.type !== "toolCall") {
+				continue;
+			}
+			const row = this.ensureTool(content.name, content.id, content.arguments);
+			if (row.args !== content.arguments) {
+				row.args = content.arguments;
+				row.component.updateArgs(content.arguments);
+			}
+			if (state.liveFinalized) {
+				if (!row.argsComplete) {
+					row.argsComplete = true;
+					row.component.setArgsComplete();
+				}
+				if (errorText !== undefined && row.result === undefined) {
+					row.result = errorResult();
+					row.component.updateResult({ content: [{ type: "text", text: errorText }], isError: true });
+				}
+			}
+		}
+	}
+
+	/** Advances in-flight and finished tool rows from the tool events the state carries. */
+	private syncTools(state: RenderState): void {
+		for (const tool of state.tools.values()) {
+			const row = this.ensureTool(tool.toolName, tool.toolCallId, tool.args);
+			if (tool.args !== undefined && row.args !== tool.args) {
+				row.args = tool.args;
+				row.component.updateArgs(tool.args);
+			}
+			if (!tool.done) {
+				if (!row.argsComplete) {
+					row.argsComplete = true;
+					row.component.setArgsComplete();
+				}
+				if (!row.started) {
+					row.started = true;
+					row.component.markExecutionStarted();
+				}
+				if (tool.partialResult !== undefined && row.partial !== tool.partialResult) {
+					row.partial = tool.partialResult;
+					row.component.updateResult({ ...this.resolveResult(tool.partialResult), isError: false }, true);
+				}
+				continue;
+			}
+			if (tool.result !== undefined && row.result !== tool.result) {
+				row.result = tool.result;
+				row.component.updateResult({
+					...this.resolveResult(tool.result),
+					isError: tool.result.isError ?? false,
+				});
+			}
+		}
+	}
+
+	private resolveResult(result: WireToolResult): {
+		content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+		details?: unknown;
+		durationMs?: number;
+	} {
+		return {
+			content: this.resolveContent(result.content),
+			...(result.details === undefined ? {} : { details: result.details }),
+			...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
+		};
+	}
+
+	/** Replaces blob references in image blocks with the bytes their files hold. */
+	private resolveContent(
+		content: string | readonly (TextContent | ImageContent)[] | undefined,
+	): Array<{ type: string; text?: string; data?: string; mimeType?: string }> {
+		if (typeof content === "string") {
+			return [{ type: "text", text: content }];
+		}
+		if (content === undefined) {
+			return [];
+		}
+		const blocks = this.blobs === undefined ? content : this.blobs.resolveContent(content);
+		return blocks.map((block) =>
+			block.type === "text"
+				? { type: "text", text: block.text }
+				: { type: "image", data: block.data, mimeType: block.mimeType },
+		);
+	}
+}
+
+/** Whether two messages are the same one across the wire: role and start timestamp survive serialization. */
+function sameMessage(first: AgentMessage, second: AgentMessage): boolean {
+	return first.role === second.role && first.timestamp === second.timestamp;
+}
+
+/** The text blocks of a user or custom message, joined the way the interactive mode joins them. */
+function userText(content: string | readonly (TextContent | ImageContent)[]): string {
+	if (typeof content === "string") {
+		return content;
+	}
+	return content
+		.filter((block): block is TextContent => block.type === "text")
+		.map((block) => block.text)
+		.join("");
+}
+
+/** Whether a finished assistant message ended on an error or an abort. */
+function isErrorStop(message: AssistantMessage): boolean {
+	return message.stopReason === "aborted" || message.stopReason === "error";
+}
+
+/** The line the interactive mode prints for a tool call whose assistant message failed. */
+function assistantErrorText(message: AssistantMessage): string | undefined {
+	if (message.stopReason === "aborted") {
+		return "Operation aborted";
+	}
+	if (message.stopReason === "error") {
+		return message.errorMessage || "Error";
+	}
+	return undefined;
+}
+
+/** Stands in for the result of a call whose turn failed before the tool ever ran. */
+function errorResult(): WireToolResult {
+	return { content: [], isError: true };
+}

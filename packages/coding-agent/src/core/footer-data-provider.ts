@@ -81,6 +81,22 @@ function resolveBranchWithGitAsync(repoDir: string): Promise<string | null> {
 	});
 }
 
+/** Current git branch of a directory: branch name, "detached", or null outside a repo. Reads .git without watchers. */
+export function readGitBranch(cwd: string): string | null {
+	const paths = findGitPaths(cwd);
+	if (paths === null) return null;
+	try {
+		const content = readFileSync(paths.headPath, "utf8").trim();
+		if (content.startsWith("ref: refs/heads/")) {
+			const branch = content.slice(16);
+			return branch === ".invalid" ? (resolveBranchWithGitSync(paths.repoDir) ?? "detached") : branch;
+		}
+		return "detached";
+	} catch {
+		return null;
+	}
+}
+
 function isWindowsMountedRepoPath(repoDir: string): boolean {
 	return /^\/mnt\/[a-z](?:\/|$)/i.test(repoDir);
 }

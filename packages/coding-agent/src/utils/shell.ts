@@ -1,5 +1,6 @@
 import { accessSync, constants } from "node:fs";
 import { delimiter, join, win32 } from "node:path";
+import { sanitizeBinaryOutput } from "@earendil-works/pi-tui-client/utils/sanitize";
 import { spawn, spawnSync } from "child_process";
 import { getBinDir } from "../config.ts";
 
@@ -245,10 +246,7 @@ export function getShellEnv(): NodeJS.ProcessEnv {
  * - Control characters (except tab, newline, carriage return)
  * - Unicode interlinear annotation characters U+FFF9..U+FFFB (crash string-width due to a bug)
  */
-export function sanitizeBinaryOutput(str: string): string {
-	// All removed characters are single UTF-16 code units, so surrogate pairs are never split.
-	return str.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFF9-\uFFFB]/g, "");
-}
+export { sanitizeBinaryOutput };
 
 /**
  * Detached child processes must be tracked so they can be killed on parent

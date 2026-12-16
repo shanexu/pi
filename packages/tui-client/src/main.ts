@@ -2,9 +2,8 @@
  * The attached client's terminal: it renders the folded state, sends what the user types, and exits with the
  * code that says why the attachment ended.
  */
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
-import type { Component, ScrollViewScrollbar, Terminal, WheelScrollLines } from "@earendil-works/pi-tui";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ScrollViewScrollbar, Terminal, WheelScrollLines } from "@earendil-works/pi-tui";
 import {
 	CombinedAutocompleteProvider,
 	Container,
@@ -13,18 +12,19 @@ import {
 	Spacer,
 	Text,
 } from "@earendil-works/pi-tui";
+import { BlobReader } from "./blobs.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import { AttachClient, type ClientIdentity } from "./client.ts";
 import { copyToClipboard, readClipboardText } from "./clipboard.ts";
 import { readClipboardImage } from "./clipboard-image.ts";
 import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "./commands/index.ts";
-import { AssistantMessageComponent } from "./components/assistant-message.ts";
-import { UserMessageComponent } from "./components/user-message.ts";
+import { FooterComponent, parseFooterState } from "./components/footer.ts";
+import { WorkingIndicatorComponent } from "./components/working-indicator.ts";
 import { ClientEditor } from "./editor.ts";
 import { handleExtensionUIRequest } from "./extension-ui.ts";
 import { createInteractiveTui } from "./renderer.ts";
-import type { RenderState, RenderTool } from "./state.ts";
 import { initTheme, theme } from "./theme/theme.ts";
+import { TranscriptView } from "./transcript.ts";
 
 /** Everything a launcher tells the client before it dials. */
 export interface RunAttachedClientOptions {
@@ -82,7 +82,12 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	const extensionStatus = new Container();
 	const widgetsAbove = new Container();
 	const widgetsBelow = new Container();
-	const status = new Text("");
+	const footer = new FooterComponent();
+	const liveArea = new Container();
+	const working = new WorkingIndicatorComponent(tui);
+	const queueRows = new Container();
+	liveArea.addChild(working);
+	liveArea.addChild(queueRows);
 	const sessionCommands = new Set<string>();
 	const pendingImages: ImageContent[] = [];
 	const addNote = (text: string): void => {
@@ -107,10 +112,10 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		// scrollback, so the same containers are laid out by a viewport that owns the layout.
 		const viewport = createChatViewport({
 			document: transcript,
-			pendingMessages: new Container(),
+			pendingMessages: liveArea,
 			status: extensionStatus,
 			editor,
-			footer: status,
+			footer,
 			widgetsAbove,
 			widgetsBelow,
 			scrollbar: options.fullscreenScrollbar ?? "auto",
@@ -123,10 +128,11 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		root.addChild(widgetsAbove);
 		root.addChild(transcript);
 		root.addChild(new Spacer(1));
+		root.addChild(liveArea);
 		root.addChild(editor);
 		root.addChild(widgetsBelow);
 		root.addChild(extensionStatus);
-		root.addChild(status);
+		root.addChild(footer);
 		tui.addChild(root);
 	}
 	tui.setFocus(editor);
@@ -136,6 +142,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	const host: CommandHost = {
 		call: async (command) => {
 			const response = await client.request(command);
+			scheduleFooterRefresh();
 			if (!response.success) {
 				throw new Error(response.error ?? `${command.type} failed`);
 			}
@@ -268,23 +275,54 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		editor.setAutocompleteProvider(provider);
 	}
 
-	const view = new TranscriptView(transcript);
+	/** Coalesces footer reads: deltas and tool updates arrive many times per second and ask once. */
+	let footerTimer: ReturnType<typeof setTimeout> | undefined;
+	function scheduleFooterRefresh(): void {
+		if (footerTimer !== undefined) {
+			return;
+		}
+		const timer = setTimeout(() => {
+			footerTimer = undefined;
+			void client
+				.request({ type: "get_footer" })
+				.then((response) => {
+					if (!response.success) {
+						return;
+					}
+					footer.setState(parseFooterState(response.data));
+					tui.requestRender();
+				})
+				.catch(() => {});
+		}, 50);
+		timer.unref?.();
+		footerTimer = timer;
+	}
+
+	const blobs = new BlobReader();
+	const view = new TranscriptView({
+		container: transcript,
+		ui: tui,
+		cwd: options.cwd,
+		blobs,
+	});
 	client.onState((next) => {
 		view.update(next);
-		status.setText(
-			[
-				next.session.model ? `${next.session.model.provider}/${next.session.model.id}` : "no model",
-				next.session.thinkingLevel === "off" ? "no thinking" : next.session.thinkingLevel,
-				next.session.isStreaming ? "streaming" : "idle",
-				next.queue.steering.length + next.queue.followUp.length > 0 ? "queued" : "",
-			]
-				.filter((part) => part.length > 0)
-				.map((part) => theme.fg("muted", part))
-				.join(theme.fg("muted", " · ")),
-		);
+		working.setStreaming(next.session.isStreaming);
+		queueRows.clear();
+		for (const message of next.queue.steering) {
+			queueRows.addChild(new Text(theme.fg("dim", `Steering: ${preview(message)}`)));
+		}
+		for (const message of next.queue.followUp) {
+			queueRows.addChild(new Text(theme.fg("dim", `Queued: ${preview(message)}`)));
+		}
+		scheduleFooterRefresh();
 		tui.requestRender();
 	});
 	client.onRecord((record) => {
+		if (record.type === "welcome") {
+			blobs.setDirectory(record.blobsDir);
+			return;
+		}
 		if (record.type !== "extension_ui_request") {
 			return;
 		}
@@ -324,102 +362,10 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	}
 	tui.start();
 	await primeCompletion();
+	scheduleFooterRefresh();
 	await ended;
 	tui.stop();
 	return exitCode;
-}
-
-/** Keeps one component per transcript entries so a streaming message updates in place. */
-class TranscriptView {
-	private readonly container: Container;
-	private readonly entryComponents = new Map<string, Component>();
-	private readonly toolComponents = new Map<string, Text>();
-	private streaming?: { id: string; component: AssistantMessageComponent };
-	private liveUserStamp?: number;
-
-	constructor(container: Container) {
-		this.container = container;
-	}
-
-	update(state: RenderState): void {
-		for (const entry of state.session.entries) {
-			if (this.entryComponents.has(entry.id)) {
-				continue;
-			}
-			const component = entry.type === "message" ? messageComponent(entry.message, entry.id) : undefined;
-			if (component === undefined) {
-				continue;
-			}
-			this.entryComponents.set(entry.id, component);
-			this.container.addChild(component);
-		}
-		const tail = state.messages.at(-1);
-		this.updateLiveUser(tail, state);
-		if (tail !== undefined && tail.role === "assistant") {
-			if (this.isPersisted(tail, state)) {
-				this.dropStreaming();
-			} else {
-				this.updateStreaming(tail);
-			}
-		}
-		for (const tool of state.tools.values()) {
-			this.updateTool(tool);
-		}
-	}
-
-	/** Draws the prompt as it arrives live; a snapshot entry renders it instead once it is persisted. */
-	private updateLiveUser(tail: AgentMessage | undefined, state: RenderState): void {
-		if (tail === undefined || tail.role !== "user" || this.liveUserStamp === tail.timestamp) {
-			return;
-		}
-		if (this.isPersisted(tail, state)) {
-			return;
-		}
-		this.liveUserStamp = tail.timestamp;
-		const text = typeof tail.content === "string" ? tail.content : textOf(tail.content);
-		this.container.addChild(new UserMessageComponent(text, undefined, undefined, undefined, String(tail.timestamp)));
-	}
-
-	/** Whether the streaming message already has a persisted entry, which renders it instead. */
-	private isPersisted(message: AgentMessage, state: RenderState): boolean {
-		return state.session.entries.some(
-			(entry) =>
-				entry.type === "message" &&
-				entry.message.role === message.role &&
-				entry.message.timestamp === message.timestamp,
-		);
-	}
-
-	private updateStreaming(message: AssistantMessage): void {
-		if (this.streaming === undefined) {
-			const component = new AssistantMessageComponent(message);
-			this.streaming = { id: String(message.timestamp), component };
-			this.container.addChild(component);
-			return;
-		}
-		this.streaming.component.updateContent(message, true);
-	}
-
-	/** Removes the live component once the entry it will persist as is rendered instead. */
-	private dropStreaming(): void {
-		if (this.streaming === undefined) {
-			return;
-		}
-		this.container.removeChild(this.streaming.component);
-		this.streaming = undefined;
-	}
-
-	private updateTool(tool: RenderTool): void {
-		const text = `${tool.done ? theme.fg("success", "✓") : theme.fg("muted", "…")} ${theme.fg("toolTitle", tool.toolName)} ${tool.text.split("\n")[0] ?? ""}`;
-		const existing = this.toolComponents.get(tool.toolCallId);
-		if (existing !== undefined) {
-			existing.setText(text);
-			return;
-		}
-		const component = new Text(text);
-		this.toolComponents.set(tool.toolCallId, component);
-		this.container.addChild(component);
-	}
 }
 
 // Response payloads are `unknown` on the wire; this reader is the client's trust boundary for the command list.
@@ -440,26 +386,8 @@ function readSessionCommands(data: unknown): Array<{ name: string; description?:
 	return commands;
 }
 
-/** The component for one persisted message, or nothing when the entry has no visible body. */
-function messageComponent(message: AgentMessage, id: string): Component | undefined {
-	if (message.role === "user") {
-		const text = typeof message.content === "string" ? message.content : textOf(message.content);
-		return new UserMessageComponent(text, undefined, undefined, undefined, id);
-	}
-	if (message.role === "assistant") {
-		return new AssistantMessageComponent(message, false, undefined, "Thinking...", 1, [], id);
-	}
-	if (message.role === "toolResult") {
-		const text = textOf(message.content);
-		return new Text(theme.fg("muted", text.split("\n").slice(0, 3).join("\n")));
-	}
-	return undefined;
-}
-
-/** The plain text of a content block list. */
-function textOf(content: readonly { type: string; text?: string }[]): string {
-	return content
-		.filter((block) => block.type === "text" && typeof block.text === "string")
-		.map((block) => block.text)
-		.join("\n");
+/** First line of a queued message, shortened so the row above the editor stays one line. */
+function preview(message: string): string {
+	const line = message.split("\n", 1)[0] ?? "";
+	return line.length > 80 ? `${line.slice(0, 77)}...` : line;
 }

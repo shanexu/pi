@@ -29,6 +29,10 @@ export default mergeConfig(
 				{ find: /^@earendil-works\/pi-tui-client\/theme-schema$/, replacement: workspaceSourcePaths.tuiClientThemeSchema },
 				{ find: /^@earendil-works\/pi-tui-client\/theme\/system-theme$/, replacement: workspaceSourcePaths.tuiClientSystemTheme },
 				{ find: /^@earendil-works\/pi-tui-client\/theme\/syntax-highlight$/, replacement: workspaceSourcePaths.tuiClientSyntaxHighlight },
+				{
+					find: /^@earendil-works\/pi-tui-client\/(.+)$/,
+					replacement: `${workspaceSourcePaths.tuiClientSrc}/$1`,
+				},
 				{ find: /^@mariozechner\/pi-ai$/, replacement: workspaceSourcePaths.aiIndex },
 				{ find: /^@mariozechner\/pi-ai\/oauth$/, replacement: workspaceSourcePaths.aiOAuth },
 				{ find: /^@mariozechner\/pi-agent-core$/, replacement: workspaceSourcePaths.agentIndex },
