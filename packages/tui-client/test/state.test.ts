@@ -173,6 +173,32 @@ describe("applyServerRecord", () => {
 	});
 });
 
+describe("model changes", () => {
+	it("updates the session's model when a model_change entry lands", () => {
+		let state = applyServerRecord(stateFromSnapshot(snapshot()), {
+			type: "state_snapshot",
+			seq: 1,
+			state: snapshot(),
+		});
+		state = applyServerRecord(state, {
+			type: "event",
+			seq: 2,
+			event: {
+				type: "entry_appended",
+				entry: {
+					id: "e2",
+					parentId: "e1",
+					timestamp: "2026-12-15T00:00:01.000Z",
+					type: "model_change",
+					provider: "faux",
+					modelId: "faux-2",
+				},
+			},
+		});
+		expect(state.session.model).toEqual({ provider: "faux", id: "faux-2" });
+	});
+});
+
 describe("fixture replay", () => {
 	it("reaches the recorded tail after one turn", () => {
 		const lines = readFileSync(new URL("./fixtures/turn.jsonl", import.meta.url), "utf8")

@@ -64,6 +64,7 @@ export async function runServerAttachedClient(
 			cwd: options.cwd,
 			tuiMode: options.tuiMode ?? "regular",
 			logDirectory: options.logDirectory ?? getAgentDir(),
+			agentDir: options.logDirectory ?? getAgentDir(),
 			fdPath: getToolPath("fd"),
 			showHardwareCursor: options.showHardwareCursor,
 			fullscreenCopyOnSelect: options.fullscreenCopyOnSelect,

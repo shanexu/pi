@@ -46,6 +46,21 @@
 			"types": "./dist/keybindings.d.ts",
 			"import": "./dist/keybindings.js"
 		},
+		"./keybindings-manager": {
+			"source": "./src/keybindings-manager.ts",
+			"types": "./dist/keybindings-manager.d.ts",
+			"import": "./dist/keybindings-manager.js"
+		},
+		"./keybindings-schema": {
+			"source": "./src/keybindings-schema.ts",
+			"types": "./dist/keybindings-schema.d.ts",
+			"import": "./dist/keybindings-schema.js"
+		},
+		"./key-id-schema": {
+			"source": "./src/key-id-schema.ts",
+			"types": "./dist/key-id-schema.d.ts",
+			"import": "./dist/key-id-schema.js"
+		},
 		"./wsl": {
 			"source": "./src/wsl.ts",
 			"types": "./dist/wsl.d.ts",

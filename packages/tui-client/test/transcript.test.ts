@@ -322,6 +322,51 @@ describe("TranscriptView", () => {
 	});
 });
 
+describe("TranscriptView expansion", () => {
+	it("toggles thinking blocks and tool output across the transcript", () => {
+		const { view, rendered } = newView();
+		const thinking: AssistantMessage["content"] = [
+			{ type: "thinking", thinking: "secret thought" },
+			{ type: "text", text: "answer" },
+		] as unknown as AssistantMessage["content"];
+		const entries: SessionState["entries"] = [
+			{
+				id: "e1",
+				parentId: null,
+				timestamp: "2026-12-16T00:00:00.000Z",
+				type: "message",
+				message: assistant(thinking),
+			},
+		];
+		view.update(
+			applyServerRecord(stateFromSnapshot(snapshot(entries)), {
+				type: "state_snapshot",
+				seq: 1,
+				state: snapshot(entries),
+			}),
+		);
+		expect(rendered()).toContain("secret thought");
+		expect(view.toggleThinking()).toBe(true);
+		expect(rendered()).not.toContain("secret thought");
+		expect(rendered()).toContain("Thinking...");
+		expect(view.toggleThinking()).toBe(false);
+		expect(rendered()).toContain("secret thought");
+
+		const toolEntries: SessionState["entries"] = [
+			{
+				id: "e2",
+				parentId: null,
+				timestamp: "2026-12-16T00:00:00.000Z",
+				type: "message",
+				message: assistant([{ type: "toolCall", id: "t1", name: "read", arguments: { path: "a.txt" } }]),
+			},
+		];
+		view.update({ ...stateFromSnapshot(snapshot(toolEntries)), snapshotEpoch: 99 });
+		expect(view.toggleToolsExpanded()).toBe(true);
+		expect(view.toggleToolsExpanded()).toBe(false);
+	});
+});
+
 describe("BlobReader", () => {
 	it("reads a blob reference from the announced directory and caches it", () => {
 		const dir = mkdtempSync(join(tmpdir(), "pi-blobs-"));

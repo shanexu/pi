@@ -1,70 +1,102 @@
 /**
- * The prompt editor of an attached client: Enter sends, Escape aborts or, twice, detaches, Ctrl+D detaches.
+ * The attached client's editor: the shared custom editor plus the client's submit, queue-edit and
+ * detach keys.
  */
-import { Editor, KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
-import { APP_KEYBINDINGS } from "./keybindings.ts";
+
+import type { KeybindingsManager, TUI } from "@earendil-works/pi-tui";
+import { CustomEditor, type CustomEditorOptions } from "./components/custom-editor.ts";
+import type { AppKeybinding } from "./keybindings.ts";
 import { getEditorTheme } from "./theme/theme.ts";
 
-/** The two ways Escape can end the attachment, and the prompt it sends. */
+/** Keys that detach after a second press, and the window that pairs them. */
+const DETACH_KEY_WINDOW_MS = 500;
+
+/** What the editor asks the client to do; the client owns the socket, state and notes. */
 export interface ClientEditorHandlers {
-	onPrompt: (text: string) => void;
-	onAbort: () => void;
-	onDetach: () => void;
-	onPasteImage: () => void;
+	/** A prompt the user submitted; the editor is already emptied. */
+	onPrompt(text: string): void;
+	/** A follow-up queued for the running turn. */
+	onFollowUp(text: string): void;
+	/** Ctrl+V with an image on the clipboard. */
+	onPasteImage(): void;
+	/** Escape twice, Ctrl+C twice, or Ctrl+D: leave the session, the server keeps running. */
+	onDetach(): void;
+	/** Moves the server's queued messages into the editor, aborting the running turn when asked. */
+	onRestoreQueues(options: { abort?: boolean }): void;
+	/** Whether the current turn is still streaming; Escape then restores the queue and aborts. */
+	isStreaming(): boolean;
+	/** Optional app-action handlers; absent actions fall through to the base editor. */
+	actions?: Partial<Record<AppKeybinding, () => void>>;
 }
 
-const DETACH_AFTER_SECOND_ESCAPE_MS = 600;
-
-/** An editor whose Escape means abort while the session streams and detach when pressed twice. */
-export class ClientEditor extends Editor {
-	private readonly keybindings: KeybindingsManager;
+/** The attached client's editor with the shared editor's Emacs-style keys and app bindings. */
+export class ClientEditor extends CustomEditor {
 	private readonly handlers: ClientEditorHandlers;
 	private lastEscapeAt = 0;
+	private lastInterruptAt = 0;
 
-	constructor(tui: TUI, handlers: ClientEditorHandlers) {
-		super(tui, getEditorTheme());
-		this.keybindings = new KeybindingsManager(APP_KEYBINDINGS);
+	constructor(
+		tui: TUI,
+		keybindings: KeybindingsManager,
+		handlers: ClientEditorHandlers,
+		options?: CustomEditorOptions,
+	) {
+		super(tui, getEditorTheme(), keybindings, options);
 		this.handlers = handlers;
-		this.onSubmit = (text: string) => {
+		this.onSubmit = (text) => {
 			const prompt = text.trim();
-			if (prompt.length > 0) {
-				this.handlers.onPrompt(prompt);
-			}
+			if (prompt.length > 0) this.handlers.onPrompt(prompt);
 			this.setText("");
 		};
+		this.onPasteImage = () => this.handlers.onPasteImage();
+		this.onCtrlD = () => this.handlers.onDetach();
+		this.onEscape = () => this.handleEscape();
+		this.onAction("app.message.followUp", () => this.handleFollowUp());
+		this.onAction("app.clear", () => this.handleCtrlC());
+		for (const [action, handler] of Object.entries(handlers.actions ?? {})) {
+			if (handler !== undefined) this.onAction(action as AppKeybinding, handler);
+		}
 	}
 
-	override handleInput(data: string): void {
-		if (this.keybindings.matches(data, "app.interrupt")) {
-			const now = Date.now();
-			if (this.getText().length > 0) {
-				this.setText("");
-				this.lastEscapeAt = 0;
-				return;
-			}
-			if (now - this.lastEscapeAt <= DETACH_AFTER_SECOND_ESCAPE_MS) {
-				this.handlers.onDetach();
-				return;
-			}
-			this.lastEscapeAt = now;
+	private handleEscape(): void {
+		if (this.handlers.isStreaming()) {
+			this.handlers.onRestoreQueues({ abort: true });
 			return;
 		}
-		if (this.keybindings.matches(data, "app.clipboard.pasteImage")) {
-			this.handlers.onPasteImage();
+		if (this.getText().trimStart().startsWith("!")) {
+			this.setText("");
 			return;
 		}
-		if (this.keybindings.matches(data, "app.exit") && this.getText().length === 0) {
+		if (this.getText().trim().length > 0) return;
+		const now = Date.now();
+		if (now - this.lastEscapeAt <= DETACH_KEY_WINDOW_MS) {
+			this.lastEscapeAt = 0;
 			this.handlers.onDetach();
 			return;
 		}
-		if (this.keybindings.matches(data, "app.clear")) {
-			if (this.getText().length > 0) {
-				this.setText("");
-			} else {
-				this.handlers.onAbort();
-			}
+		this.lastEscapeAt = now;
+	}
+
+	private handleCtrlC(): void {
+		const now = Date.now();
+		if (now - this.lastInterruptAt < DETACH_KEY_WINDOW_MS) {
+			this.lastInterruptAt = 0;
+			this.handlers.onDetach();
 			return;
 		}
-		super.handleInput(data);
+		this.lastInterruptAt = now;
+		if (this.getText().length > 0) this.setText("");
+	}
+
+	private handleFollowUp(): void {
+		const text = this.getExpandedText().trim();
+		if (text.length === 0) return;
+		if (this.handlers.isStreaming()) {
+			this.addToHistory(text);
+			this.setText("");
+			this.handlers.onFollowUp(text);
+			return;
+		}
+		this.onSubmit?.(text);
 	}
 }

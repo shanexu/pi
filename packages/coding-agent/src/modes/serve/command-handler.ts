@@ -140,7 +140,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		}
 
 		case "cycle_model": {
-			const result = await session.cycleModel();
+			const result = await session.cycleModel(command.direction ?? "forward");
 			return { kind: "reply", data: result ?? null };
 		}
 

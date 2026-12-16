@@ -7,6 +7,7 @@ import { CombinedAutocompleteProvider, TuiMainScreen } from "@earendil-works/pi-
 import { describe, expect, it } from "vitest";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
 import { ClientEditor } from "../src/editor.ts";
+import { KeybindingsManager } from "../src/keybindings-manager.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 /** The repo root; the test completes real paths under it. */
@@ -18,7 +19,14 @@ describe("editor @ completion", () => {
 		initTheme(undefined, false);
 		const terminal = new VirtualTerminal(100, 20);
 		const tui = new TuiMainScreen(terminal, false);
-		const editor = new ClientEditor(tui, { onPrompt: noop, onAbort: noop, onDetach: noop, onPasteImage: noop });
+		const editor = new ClientEditor(tui, new KeybindingsManager(), {
+			onPrompt: noop,
+			onFollowUp: noop,
+			onDetach: noop,
+			onPasteImage: noop,
+			onRestoreQueues: noop,
+			isStreaming: () => false,
+		});
 		editor.setAutocompleteProvider(new CombinedAutocompleteProvider([], REPO_ROOT, "fd"));
 		tui.addChild(editor);
 		tui.setFocus(editor);

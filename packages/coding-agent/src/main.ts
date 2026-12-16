@@ -731,6 +731,7 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 				cwd: process.cwd(),
 				tuiMode: parsed.tuiMode ?? settings.getTuiMode(),
 				logDirectory: agentDir,
+				agentDir,
 				showHardwareCursor: settings.getShowHardwareCursor(),
 				fullscreenCopyOnSelect: settings.getFullscreenCopyOnSelect(),
 				fullscreenWheelScrollLines: settings.getFullscreenWheelScrollLines(),

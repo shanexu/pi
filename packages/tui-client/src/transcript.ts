@@ -39,6 +39,11 @@ export interface TranscriptOptions {
 	hiddenThinkingLabel?: string;
 }
 
+/** A transcript row whose output expands and collapses. */
+interface ExpandableComponent {
+	setExpanded(expanded: boolean): void;
+}
+
 /** One rendered tool call: its component and the last inputs applied to it. */
 interface ToolRow {
 	component: ToolExecutionComponent;
@@ -70,13 +75,15 @@ export class TranscriptView {
 	private readonly outputPad: number;
 	private readonly showImages: boolean;
 	private readonly imageWidthCells: number;
-	private readonly expanded: boolean;
-	private readonly hideThinkingBlock: boolean;
+	private expanded: boolean;
+	private hideThinkingBlock: boolean;
 	private readonly hiddenThinkingLabel: string;
 	private cwd: string;
 	private epoch = -1;
 	private processedEntries = 0;
 	private readonly tools = new Map<string, ToolRow>();
+	private readonly expandables = new Set<ExpandableComponent>();
+	private readonly assistants = new Set<AssistantMessageComponent>();
 	private live: LiveMessage | undefined;
 
 	constructor(options: TranscriptOptions) {
@@ -90,6 +97,32 @@ export class TranscriptView {
 		this.expanded = options.expanded ?? false;
 		this.hideThinkingBlock = options.hideThinkingBlock ?? false;
 		this.hiddenThinkingLabel = options.hiddenThinkingLabel ?? "Thinking...";
+	}
+
+	/** Collapses or expands every tool row and expandable message; returns whether they are now expanded. */
+	toggleToolsExpanded(): boolean {
+		this.expanded = !this.expanded;
+		for (const component of this.expandables) component.setExpanded(this.expanded);
+		return this.expanded;
+	}
+
+	/** Shows or hides thinking blocks across the transcript; returns whether they are now hidden. */
+	toggleThinking(): boolean {
+		this.hideThinkingBlock = !this.hideThinkingBlock;
+		for (const component of this.assistants) component.setHideThinkingBlock(this.hideThinkingBlock);
+		return this.hideThinkingBlock;
+	}
+
+	/** Registers a row whose expansion follows this view's state, applying the current state to it. */
+	private expand<T extends ExpandableComponent>(component: T): T {
+		component.setExpanded(this.expanded);
+		this.expandables.add(component);
+		return component;
+	}
+
+	private assistant(component: AssistantMessageComponent): AssistantMessageComponent {
+		this.assistants.add(component);
+		return component;
 	}
 
 	/** Brings the transcript in line with the state: a new snapshot epoch rebuilds it from the entries. */
@@ -107,6 +140,8 @@ export class TranscriptView {
 		this.epoch = state.snapshotEpoch;
 		this.container.clear();
 		this.tools.clear();
+		this.expandables.clear();
+		this.assistants.clear();
 		this.live = undefined;
 		this.processedEntries = 0;
 	}
@@ -144,7 +179,7 @@ export class TranscriptView {
 					entry.id,
 					entry.timestamp,
 				);
-				component.setExpanded(this.expanded);
+				this.expand(component);
 				this.container.addChild(component);
 				return;
 			}
@@ -163,7 +198,7 @@ export class TranscriptView {
 					entry.id,
 					entry.timestamp,
 				);
-				component.setExpanded(this.expanded);
+				this.expand(component);
 				this.container.addChild(component);
 				return;
 			}
@@ -215,7 +250,7 @@ export class TranscriptView {
 					message.fullOutputPath,
 					message.fullOutputError,
 				);
-				component.setExpanded(this.expanded);
+				this.expand(component);
 				this.container.addChild(component);
 				return;
 			}
@@ -235,7 +270,7 @@ export class TranscriptView {
 					meta?.id,
 					meta?.timestamp,
 				);
-				component.setExpanded(this.expanded);
+				this.expand(component);
 				this.container.addChild(component);
 				return;
 			}
@@ -249,7 +284,7 @@ export class TranscriptView {
 					meta?.id,
 					meta?.timestamp,
 				);
-				component.setExpanded(this.expanded);
+				this.expand(component);
 				this.container.addChild(component);
 				return;
 			}
@@ -260,15 +295,17 @@ export class TranscriptView {
 				return;
 			}
 			case "assistant": {
-				const component = new AssistantMessageComponent(
-					message,
-					this.hideThinkingBlock,
-					undefined,
-					this.hiddenThinkingLabel,
-					this.outputPad,
-					[],
-					meta?.id,
-					meta?.timestamp,
+				const component = this.assistant(
+					new AssistantMessageComponent(
+						message,
+						this.hideThinkingBlock,
+						undefined,
+						this.hiddenThinkingLabel,
+						this.outputPad,
+						[],
+						meta?.id,
+						meta?.timestamp,
+					),
 				);
 				this.container.addChild(component);
 				const errorText = assistantErrorText(message);
@@ -317,7 +354,7 @@ export class TranscriptView {
 			meta?.id,
 			meta?.timestamp,
 		);
-		component.setExpanded(this.expanded);
+		this.expand(component);
 		this.container.addChild(component);
 		if (skillBlock.userMessage) {
 			this.container.addChild(new Spacer(1));
@@ -333,7 +370,7 @@ export class TranscriptView {
 		timestamp?: string,
 	): void {
 		const component = new CustomMessageComponent(message, undefined, undefined, this.outputPad, [], id, timestamp);
-		component.setExpanded(this.expanded);
+		this.expand(component);
 		this.container.addChild(component);
 	}
 
@@ -372,7 +409,7 @@ export class TranscriptView {
 			this.ui,
 			this.cwd,
 		);
-		component.setExpanded(this.expanded);
+		this.expand(component);
 		this.container.addChild(component);
 		const row: ToolRow = {
 			component,
@@ -418,12 +455,14 @@ export class TranscriptView {
 			}
 			case "assistant": {
 				if (live.assistant === undefined) {
-					live.assistant = new AssistantMessageComponent(
-						undefined,
-						this.hideThinkingBlock,
-						undefined,
-						this.hiddenThinkingLabel,
-						this.outputPad,
+					live.assistant = this.assistant(
+						new AssistantMessageComponent(
+							undefined,
+							this.hideThinkingBlock,
+							undefined,
+							this.hiddenThinkingLabel,
+							this.outputPad,
+						),
 					);
 					this.container.addChild(live.assistant);
 				}

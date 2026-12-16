@@ -203,9 +203,14 @@ function appendEntry(state: RenderState, entry: WireEntry): RenderState {
 	const known = entry.type === "message" && isLastMessage(state.messages, entry.message);
 	const persistedLive =
 		entry.type === "message" && state.live !== undefined && isLastMessage([state.live], entry.message);
+	const model = entry.type === "model_change" ? { provider: entry.provider, id: entry.modelId } : state.session.model;
 	const next: RenderState = {
 		...state,
-		session: { ...state.session, entries: [...state.session.entries, entry] },
+		session: {
+			...state.session,
+			...(model === undefined ? {} : { model }),
+			entries: [...state.session.entries, entry],
+		},
 		messages: entry.type === "message" && !known ? [...state.messages, entry.message] : state.messages,
 	};
 	if (persistedLive) {

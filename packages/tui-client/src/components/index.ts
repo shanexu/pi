@@ -5,6 +5,7 @@ export * from "./bordered-loader.ts";
 export * from "./branch-summary-message.ts";
 export * from "./compaction-summary-message.ts";
 export * from "./countdown-timer.ts";
+export * from "./custom-editor.ts";
 export * from "./custom-entry.ts";
 export * from "./custom-message.ts";
 export * from "./diff.ts";

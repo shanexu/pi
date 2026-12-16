@@ -10,6 +10,7 @@ import {
 	isViewportTUI,
 	ProcessTerminal,
 	Spacer,
+	setKeybindings,
 	Text,
 } from "@earendil-works/pi-tui";
 import { BlobReader } from "./blobs.ts";
@@ -19,9 +20,12 @@ import { copyToClipboard, readClipboardText } from "./clipboard.ts";
 import { readClipboardImage } from "./clipboard-image.ts";
 import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "./commands/index.ts";
 import { FooterComponent, parseFooterState } from "./components/footer.ts";
+import { keyText } from "./components/keybinding-hints.ts";
 import { WorkingIndicatorComponent } from "./components/working-indicator.ts";
 import { ClientEditor } from "./editor.ts";
 import { handleExtensionUIRequest } from "./extension-ui.ts";
+import type { AppKeybinding } from "./keybindings.ts";
+import { KeybindingsManager } from "./keybindings-manager.ts";
 import { createInteractiveTui } from "./renderer.ts";
 import { initTheme, theme } from "./theme/theme.ts";
 import { TranscriptView } from "./transcript.ts";
@@ -34,6 +38,8 @@ export interface RunAttachedClientOptions {
 	tuiMode: "regular" | "fullscreen";
 	/** Where the renderer writes its debug logs. */
 	logDirectory: string;
+	/** Where `keybindings.json` lives; absent keeps the defaults. */
+	agentDir?: string;
 	client?: ClientIdentity;
 	/** A terminal the caller owns, such as one that captures output in tests. */
 	terminal?: Terminal;
@@ -90,22 +96,52 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	liveArea.addChild(queueRows);
 	const sessionCommands = new Set<string>();
 	const pendingImages: ImageContent[] = [];
+	const keybindings =
+		options.agentDir === undefined ? new KeybindingsManager() : KeybindingsManager.create(options.agentDir);
+	setKeybindings(keybindings);
 	const addNote = (text: string): void => {
 		transcript.addChild(new Text(theme.fg("muted", text)));
 		tui.requestRender();
 	};
-	const editor = new ClientEditor(tui, {
+	const actions: Partial<Record<AppKeybinding, () => void>> = {
+		"app.thinking.cycle": () => void cycleThinking(),
+		"app.model.cycleForward": () => void cycleModel("forward"),
+		"app.model.cycleBackward": () => void cycleModel("backward"),
+		"app.model.select": () => void runClientCommand("/model"),
+		"app.tools.expand": () => {
+			view.toggleToolsExpanded();
+			tui.requestRender();
+		},
+		"app.thinking.toggle": () => {
+			view.toggleThinking();
+			tui.requestRender();
+		},
+		"app.message.dequeue": () => void dequeue(),
+		"app.message.copy": () => void runClientCommand("/copy"),
+		"app.session.new": () => void runClientCommand("/new"),
+		"app.suspend": () => suspendClient(),
+	};
+	const editor = new ClientEditor(tui, keybindings, {
 		onPrompt: (text) => {
 			void handleSubmission(text);
+		},
+		onFollowUp: (text) => {
+			client.send({ type: "follow_up", message: text });
 		},
 		onPasteImage: () => {
 			void pasteImageFromClipboard();
 		},
-		onAbort: () => client.send({ type: "abort" }),
 		onDetach: () => {
 			client.close();
 			finish?.();
 		},
+		onRestoreQueues: (restoreOptions) => {
+			void restoreQueues(restoreOptions).catch((error: unknown) => {
+				addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
+			});
+		},
+		isStreaming: () => client.current?.session.isStreaming === true,
+		actions,
 	});
 	if (isViewportTUI(tui)) {
 		// The fullscreen renderer shows a scrollable transcript above a docked input area instead of the main-screen
@@ -251,6 +287,100 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		tui.requestRender();
 	}
 
+	/** Runs a built-in command from a keybinding the way typing it would. */
+	async function runClientCommand(text: string): Promise<void> {
+		const outcome = await executeCommand(parseCommandInput(text), host);
+		if (outcome.kind === "prompt") {
+			addNote(`/${text.replace(/^\//, "")} is not supported by an attached client.`);
+			return;
+		}
+		if (outcome.kind === "detach") {
+			host.detach();
+			return;
+		}
+		if (outcome.text !== undefined) addNote(outcome.text);
+	}
+
+	/** Shift+Tab: advances the session's thinking level and reports it, as the interactive mode does. */
+	async function cycleThinking(): Promise<void> {
+		try {
+			const level = readCycleLevel(await host.call({ type: "cycle_thinking_level" }));
+			addNote(level === null ? "Current model does not support thinking" : `Thinking level: ${level}`);
+		} catch (error) {
+			addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	/** Ctrl+P / Ctrl+Shift+Alt+P: advances or rewinds the session's model and reports the choice. */
+	async function cycleModel(direction: "forward" | "backward"): Promise<void> {
+		try {
+			const result = readModelCycle(await host.call({ type: "cycle_model", direction }));
+			if (result === null) {
+				addNote("Only one model available");
+				return;
+			}
+			const thinking = result.thinkingLevel !== "off" ? ` (thinking: ${result.thinkingLevel})` : "";
+			addNote(`Switched to ${result.model}${thinking}`);
+		} catch (error) {
+			addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	/** Empties the server's queue into the editor; while streaming, Escape also aborts the turn. */
+	async function restoreQueues(restoreOptions: { abort?: boolean } = {}): Promise<number> {
+		const queued = readQueue(await host.call({ type: "clear_queue" }));
+		const all = [...queued.steering, ...queued.followUp];
+		if (all.length > 0) {
+			const currentText = editor.getExpandedText();
+			const combined = [all.join("\n\n"), currentText].filter((text) => text.trim().length > 0).join("\n\n");
+			editor.setText(combined);
+			tui.requestRender();
+		}
+		if (restoreOptions.abort === true) client.send({ type: "abort" });
+		return all.length;
+	}
+
+	/** Alt+Up: moves queued messages back into the editor and says how many. */
+	async function dequeue(): Promise<void> {
+		try {
+			const restored = await restoreQueues();
+			addNote(
+				restored === 0
+					? "No queued messages to restore"
+					: `Restored ${restored} queued message${restored > 1 ? "s" : ""} to editor`,
+			);
+		} catch (error) {
+			addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	/** Ctrl+Z: suspends the client process; resuming repaints the terminal. */
+	function suspendClient(): void {
+		if (process.platform === "win32") {
+			addNote("Suspend to background is not supported on Windows.");
+			return;
+		}
+		const keepAlive = setInterval(() => {}, 2 ** 30);
+		const ignoreSigint = (): void => {};
+		process.on("SIGINT", ignoreSigint);
+		process.once("SIGCONT", () => {
+			clearInterval(keepAlive);
+			process.removeListener("SIGINT", ignoreSigint);
+			tui.start();
+			tui.requestRender(true);
+		});
+		try {
+			tui.stop();
+			process.kill(0, "SIGTSTP");
+		} catch (error) {
+			clearInterval(keepAlive);
+			process.removeListener("SIGINT", ignoreSigint);
+			tui.start();
+			tui.requestRender(true);
+			addNote(`Failed to suspend: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
 	/** Reads the session's own commands and gives the editor completion for them and the built-ins. */
 	async function primeCompletion(): Promise<void> {
 		let commands: Array<{ name: string; description?: string; argumentHint?: string }> = [];
@@ -313,7 +443,12 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			queueRows.addChild(new Text(theme.fg("dim", `Steering: ${preview(message)}`)));
 		}
 		for (const message of next.queue.followUp) {
-			queueRows.addChild(new Text(theme.fg("dim", `Queued: ${preview(message)}`)));
+			queueRows.addChild(new Text(theme.fg("dim", `Follow-up: ${preview(message)}`)));
+		}
+		if (next.queue.steering.length + next.queue.followUp.length > 0) {
+			queueRows.addChild(
+				new Text(theme.fg("dim", `↳ ${keyText("app.message.dequeue")} to edit all queued messages`)),
+			);
 		}
 		scheduleFooterRefresh();
 		tui.requestRender();
@@ -384,6 +519,43 @@ function readSessionCommands(data: unknown): Array<{ name: string; description?:
 		});
 	}
 	return commands;
+}
+
+/** The server's reply to `clear_queue`: both queues as plain text arrays. */
+function readQueue(data: unknown): { steering: string[]; followUp: string[] } {
+	if (typeof data !== "object" || data === null) {
+		return { steering: [], followUp: [] };
+	}
+	const read = (key: "steering" | "followUp"): string[] => {
+		if (!(key in data)) return [];
+		const value = (data as Record<string, unknown>)[key];
+		return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+	};
+	return { steering: read("steering"), followUp: read("followUp") };
+}
+
+/** The server's `cycle_thinking_level` reply: the new level, or null when the model cannot think. */
+function readCycleLevel(data: unknown): string | null {
+	if (typeof data !== "object" || data === null || !("level" in data)) return null;
+	const level = (data as Record<string, unknown>).level;
+	return typeof level === "string" ? level : null;
+}
+
+/** The server's `cycle_model` reply: the chosen model's label and thinking level, or null when there is one model. */
+function readModelCycle(data: unknown): { model: string; thinkingLevel: string } | null {
+	if (typeof data !== "object" || data === null) return null;
+	const record = data as Record<string, unknown>;
+	const model = record.model;
+	const thinkingLevel = typeof record.thinkingLevel === "string" ? record.thinkingLevel : "off";
+	if (typeof model !== "object" || model === null) return null;
+	const fields = model as Record<string, unknown>;
+	const label =
+		typeof fields.name === "string" && fields.name.length > 0
+			? fields.name
+			: typeof fields.id === "string"
+				? fields.id
+				: null;
+	return label === null ? null : { model: label, thinkingLevel };
 }
 
 /** First line of a queued message, shortened so the row above the editor stays one line. */
