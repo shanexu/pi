@@ -4,15 +4,16 @@
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
-import type { Component, Terminal } from "@earendil-works/pi-tui";
+import type { Component, ScrollViewScrollbar, Terminal, WheelScrollLines } from "@earendil-works/pi-tui";
 import {
 	CombinedAutocompleteProvider,
 	Container,
+	isViewportTUI,
 	ProcessTerminal,
 	Spacer,
 	Text,
-	TuiMainScreen,
 } from "@earendil-works/pi-tui";
+import { createChatViewport } from "./chat-viewport.ts";
 import { AttachClient, type ClientIdentity } from "./client.ts";
 import { copyToClipboard, readClipboardText } from "./clipboard.ts";
 import { readClipboardImage } from "./clipboard-image.ts";
@@ -21,6 +22,7 @@ import { AssistantMessageComponent } from "./components/assistant-message.ts";
 import { UserMessageComponent } from "./components/user-message.ts";
 import { ClientEditor } from "./editor.ts";
 import { handleExtensionUIRequest } from "./extension-ui.ts";
+import { createInteractiveTui } from "./renderer.ts";
 import type { RenderState, RenderTool } from "./state.ts";
 import { initTheme, theme } from "./theme/theme.ts";
 
@@ -28,11 +30,19 @@ import { initTheme, theme } from "./theme/theme.ts";
 export interface RunAttachedClientOptions {
 	socketPath: string;
 	cwd: string;
+	/** The renderer to draw with; the launcher resolves it from `--tui-mode` and the settings. */
+	tuiMode: "regular" | "fullscreen";
+	/** Where the renderer writes its debug logs. */
+	logDirectory: string;
 	client?: ClientIdentity;
 	/** A terminal the caller owns, such as one that captures output in tests. */
 	terminal?: Terminal;
 	/** The `fd` binary that backs `@` completion; absent when the launcher found none. */
 	fdPath?: string | null;
+	showHardwareCursor?: boolean;
+	fullscreenCopyOnSelect?: boolean;
+	fullscreenWheelScrollLines?: WheelScrollLines;
+	fullscreenScrollbar?: ScrollViewScrollbar;
 	signal?: AbortSignal;
 }
 
@@ -57,7 +67,17 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		finish = resolve;
 	});
 
-	const tui = new TuiMainScreen(options.terminal ?? new ProcessTerminal(), false);
+	const tui = createInteractiveTui({
+		tuiMode: options.tuiMode,
+		showHardwareCursor: options.showHardwareCursor ?? false,
+		logDirectory: options.logDirectory,
+		terminal: options.terminal ?? new ProcessTerminal(),
+		onRightClickPaste: () => {
+			void pasteImageFromClipboard();
+		},
+		fullscreenCopyOnSelect: options.fullscreenCopyOnSelect,
+		fullscreenWheelScrollLines: options.fullscreenWheelScrollLines,
+	});
 	const transcript = new Container();
 	const extensionStatus = new Container();
 	const widgetsAbove = new Container();
@@ -82,15 +102,33 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			finish?.();
 		},
 	});
-	const root = new Container();
-	root.addChild(widgetsAbove);
-	root.addChild(transcript);
-	root.addChild(new Spacer(1));
-	root.addChild(editor);
-	root.addChild(widgetsBelow);
-	root.addChild(extensionStatus);
-	root.addChild(status);
-	tui.addChild(root);
+	if (isViewportTUI(tui)) {
+		// The fullscreen renderer shows a scrollable transcript above a docked input area instead of the main-screen
+		// scrollback, so the same containers are laid out by a viewport that owns the layout.
+		const viewport = createChatViewport({
+			document: transcript,
+			pendingMessages: new Container(),
+			status: extensionStatus,
+			editor,
+			footer: status,
+			widgetsAbove,
+			widgetsBelow,
+			scrollbar: options.fullscreenScrollbar ?? "auto",
+			scrollbarTrackStyle: (text) => theme.fg("scrollbarTrack", text),
+			scrollbarThumbStyle: (text) => theme.fg("scrollbarThumb", text),
+		});
+		tui.setLayoutRoot(viewport.root);
+	} else {
+		const root = new Container();
+		root.addChild(widgetsAbove);
+		root.addChild(transcript);
+		root.addChild(new Spacer(1));
+		root.addChild(editor);
+		root.addChild(widgetsBelow);
+		root.addChild(extensionStatus);
+		root.addChild(status);
+		tui.addChild(root);
+	}
 	tui.setFocus(editor);
 
 	const statusRows = new Map<string, Text>();

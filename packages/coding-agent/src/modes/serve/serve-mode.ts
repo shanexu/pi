@@ -3,6 +3,7 @@
  * stdout is the only thing the process ever prints: clients speak over the socket.
  */
 import { defaultSocketPath } from "@earendil-works/pi-protocol";
+import type { ScrollViewScrollbar, WheelScrollLines } from "@earendil-works/pi-tui";
 import { runAttachedClient } from "@earendil-works/pi-tui-client";
 import { getAgentDir, VERSION } from "../../config.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
@@ -17,6 +18,14 @@ export interface AttachedServerOptions {
 	socketPath?: string;
 	/** The directory the client reports as its own; the server keeps the session's. */
 	cwd: string;
+	/** The renderer the attached client draws with; regular when absent. */
+	tuiMode?: "regular" | "fullscreen";
+	/** Where the renderer writes its debug logs; the agent directory when absent. */
+	logDirectory?: string;
+	showHardwareCursor?: boolean;
+	fullscreenCopyOnSelect?: boolean;
+	fullscreenWheelScrollLines?: WheelScrollLines;
+	fullscreenScrollbar?: ScrollViewScrollbar;
 }
 
 export interface ServeModeOptions {
@@ -50,7 +59,17 @@ export async function runServerAttachedClient(
 		},
 	});
 	try {
-		return await runAttachedClient({ socketPath, cwd: options.cwd, fdPath: getToolPath("fd") });
+		return await runAttachedClient({
+			socketPath,
+			cwd: options.cwd,
+			tuiMode: options.tuiMode ?? "regular",
+			logDirectory: options.logDirectory ?? getAgentDir(),
+			fdPath: getToolPath("fd"),
+			showHardwareCursor: options.showHardwareCursor,
+			fullscreenCopyOnSelect: options.fullscreenCopyOnSelect,
+			fullscreenWheelScrollLines: options.fullscreenWheelScrollLines,
+			fullscreenScrollbar: options.fullscreenScrollbar,
+		});
 	} finally {
 		await server.dispose();
 		await socketServer.close();

@@ -84,6 +84,8 @@ describe("attached client parity", () => {
 		const exiting = runAttachedClient({
 			socketPath,
 			cwd: "/tmp",
+			tuiMode: "regular",
+			logDirectory: "/tmp",
 			terminal,
 			signal: abort.signal,
 			client: { name: "parity", version: "0" },
@@ -134,6 +136,8 @@ describe("attached client parity", () => {
 		const exiting = runAttachedClient({
 			socketPath,
 			cwd: "/tmp",
+			tuiMode: "regular",
+			logDirectory: "/tmp",
 			terminal,
 			signal: abort.signal,
 			client: { name: "parity", version: "0" },

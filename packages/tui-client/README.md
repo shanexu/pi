@@ -7,11 +7,11 @@ pi serve                        # in one terminal, prints the socket path
 pi attach --socket <path>       # in another
 ```
 
-Running `pi` in a terminal starts the server and this client in one process, so a normal start needs neither command. An explicit `--tui-mode` and `EXPERIMENTAL_LEGACY_INTERACTIVE=1` keep the in-process interactive mode instead.
+Running `pi` in a terminal starts the server and this client in one process, so a normal start needs neither command. `--tui-mode fullscreen` (the settings default) and `--tui-mode regular` both run here; `EXPERIMENTAL_LEGACY_INTERACTIVE=1` keeps the in-process interactive mode instead.
 
 ## What it provides
 
-- `runAttachedClient({ socketPath, cwd, fdPath?, client?, terminal?, signal? })` runs one attachment and resolves with the exit code.
+- `runAttachedClient({ socketPath, cwd, tuiMode, logDirectory, fdPath?, client?, terminal?, showHardwareCursor?, fullscreenCopyOnSelect?, fullscreenWheelScrollLines?, fullscreenScrollbar?, signal? })` runs one attachment and resolves with the exit code. The launcher resolves the TUI mode and fullscreen settings; the client builds `TuiMainScreen` or `TuiAltScreen` through `createInteractiveTui` (`src/renderer.ts`) and lays the fullscreen layout out with `createChatViewport` (`src/chat-viewport.ts`).
 - `AttachClient` is the protocol client under it: it connects, folds the stream into `RenderState`, and reports state and record listeners.
 - `ClientEditor` is the prompt editor: Enter sends, Escape aborts, Escape twice or Ctrl+D on an empty editor detaches.
 - `handleExtensionUIRequest` draws the extension dialogs and fire-and-forget effects an attached terminal supports.

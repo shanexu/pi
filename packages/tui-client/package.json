@@ -80,6 +80,21 @@
 			"source": "./src/mime.ts",
 			"types": "./dist/mime.d.ts",
 			"import": "./dist/mime.js"
+		},
+		"./open-browser": {
+			"source": "./src/open-browser.ts",
+			"types": "./dist/open-browser.d.ts",
+			"import": "./dist/open-browser.js"
+		},
+		"./renderer": {
+			"source": "./src/renderer.ts",
+			"types": "./dist/renderer.d.ts",
+			"import": "./dist/renderer.js"
+		},
+		"./chat-viewport": {
+			"source": "./src/chat-viewport.ts",
+			"types": "./dist/chat-viewport.d.ts",
+			"import": "./dist/chat-viewport.js"
 		}
 	},
 	"sideEffects": false,

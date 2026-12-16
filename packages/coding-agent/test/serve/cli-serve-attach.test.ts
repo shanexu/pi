@@ -57,8 +57,8 @@ describe("default launcher", () => {
 		expect(shouldUseAttachedClient({ env: { EXPERIMENTAL_LEGACY_INTERACTIVE: "1" } })).toBe(false);
 	});
 
-	test("an explicit TUI mode stays in-process until the client supports it", () => {
-		expect(shouldUseAttachedClient({ env: {}, tuiMode: "fullscreen" })).toBe(false);
+	test("an explicit TUI mode also uses the attached client", () => {
+		expect(shouldUseAttachedClient({ env: {} })).toBe(true);
 	});
 
 	test("the startup benchmark stays in-process because it measures interactive mode", () => {

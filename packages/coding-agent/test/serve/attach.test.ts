@@ -152,6 +152,44 @@ describe("attach client over a socket", () => {
 		const exiting = runAttachedClient({
 			socketPath,
 			cwd: "/tmp",
+			tuiMode: "regular",
+			logDirectory: "/tmp",
+			terminal,
+			signal: abort.signal,
+			client: { name: "attach-test", version: "0" },
+		});
+		await waitFor(() => terminal.getViewport().join("\n").includes("test/test-model"));
+		abort.abort();
+		await expect(exiting).resolves.toBe(0);
+	});
+
+	it("draws the session in the fullscreen renderer and exits 0 when detached", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-attach-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const socketPath = join(dir, "session.sock");
+		const { runtime } = fakeRuntime();
+		const server = new SessionServer({
+			runtimeHost: runtime,
+			server: { name: "pi", version: "test" },
+			blobs: new BlobStore(join(dir, "blobs")),
+		});
+		const socketServer: SocketServer = await startSocketServer({
+			socketPath,
+			onConnection: (connection) => {
+				server.attach(connection);
+				return (line) => server.receive(line);
+			},
+		});
+		cleanups.push(() => socketServer.close());
+		cleanups.push(() => server.dispose());
+
+		const terminal = new VirtualTerminal(100, 40);
+		const abort = new AbortController();
+		const exiting = runAttachedClient({
+			socketPath,
+			cwd: "/tmp",
+			tuiMode: "fullscreen",
+			logDirectory: dir,
 			terminal,
 			signal: abort.signal,
 			client: { name: "attach-test", version: "0" },
@@ -186,6 +224,8 @@ describe("attach client over a socket", () => {
 		const exiting = runAttachedClient({
 			socketPath,
 			cwd: "/tmp",
+			tuiMode: "regular",
+			logDirectory: "/tmp",
 			terminal,
 			signal: abort.signal,
 			client: { name: "attach-test", version: "0" },

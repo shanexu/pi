@@ -724,7 +724,19 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 			console.error(chalk.red("Error: attach needs a session id or --socket <path>"));
 			process.exit(1);
 		}
-		process.exit(await runAttachedClient({ socketPath, cwd: process.cwd() }));
+		const settings = SettingsManager.create(process.cwd(), agentDir, { projectTrusted: false });
+		process.exit(
+			await runAttachedClient({
+				socketPath,
+				cwd: process.cwd(),
+				tuiMode: parsed.tuiMode ?? settings.getTuiMode(),
+				logDirectory: agentDir,
+				showHardwareCursor: settings.getShowHardwareCursor(),
+				fullscreenCopyOnSelect: settings.getFullscreenCopyOnSelect(),
+				fullscreenWheelScrollLines: settings.getFullscreenWheelScrollLines(),
+				fullscreenScrollbar: settings.getFullscreenScrollbar(),
+			}),
+		);
 	}
 
 	if (parsed.export) {
@@ -1081,9 +1093,17 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 		printTimings();
 		await runRpcMode(runtime);
 	} else if (appMode === "interactive") {
-		if (shouldUseAttachedClient({ env: process.env, tuiMode: parsed.tuiMode, startupBenchmark })) {
+		if (shouldUseAttachedClient({ env: process.env, startupBenchmark })) {
 			printTimings();
-			const exitCode = await runServerAttachedClient(runtime, { cwd: process.cwd(), socketPath: parsed.socketPath });
+			const exitCode = await runServerAttachedClient(runtime, {
+				cwd: process.cwd(),
+				socketPath: parsed.socketPath,
+				tuiMode: parsed.tuiMode ?? settingsManager.getTuiMode(),
+				showHardwareCursor: settingsManager.getShowHardwareCursor(),
+				fullscreenCopyOnSelect: settingsManager.getFullscreenCopyOnSelect(),
+				fullscreenWheelScrollLines: settingsManager.getFullscreenWheelScrollLines(),
+				fullscreenScrollbar: settingsManager.getFullscreenScrollbar(),
+			});
 			await runtime.dispose();
 			stopThemeWatcher();
 			process.exit(exitCode);

@@ -71,4 +71,4 @@ The path is `<agent-dir>/run/<session-id>.sock`, or `$XDG_RUNTIME_DIR/pi/<sessio
 
 ## Legacy path
 
-Set `EXPERIMENTAL_LEGACY_INTERACTIVE=1` to keep the whole session and terminal in one process without the server, for one release. An explicit `--tui-mode` and `PI_STARTUP_BENCHMARK` also stay in-process.
+Set `EXPERIMENTAL_LEGACY_INTERACTIVE=1` to keep the whole session and terminal in one process without the server, for one release. `PI_STARTUP_BENCHMARK` also stays in-process because it measures that mode. `--tui-mode`, the `tuiMode` setting and `pi attach` all run in the attached client: `fullscreen` draws on the alternate screen with the chat viewport, text selection, copy-on-select, wheel scrolling, the scrollbar and search; `regular` draws on the main screen.
