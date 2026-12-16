@@ -38,6 +38,8 @@ export interface WelcomeRecord {
 	seq: number;
 	protocolVersion: number;
 	server: { name: string; version: string };
+	/** The product title the terminal shows; absent in older servers that only sent the name. */
+	appTitle?: string;
 	session: { id: string; cwd: string; name?: string };
 	blobsDir: string;
 	capabilities: ServerCapability[];

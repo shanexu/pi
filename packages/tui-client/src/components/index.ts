@@ -20,4 +20,3 @@ export * from "./themed-text.ts";
 export * from "./tool-execution.ts";
 export * from "./user-message.ts";
 export * from "./visual-truncate.ts";
-export * from "./working-indicator.ts";

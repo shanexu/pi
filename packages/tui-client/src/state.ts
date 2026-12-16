@@ -3,7 +3,14 @@
  * event at a time, rejecting holes so a missing event never silently shifts the transcript.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ServerRecord, SessionEvent, SessionState, WireEntry, WireToolResult } from "@earendil-works/pi-protocol";
+import type {
+	CompactionReason,
+	ServerRecord,
+	SessionEvent,
+	SessionState,
+	WireEntry,
+	WireToolResult,
+} from "@earendil-works/pi-protocol";
 
 /** A tool row the transcript shows while it runs, and after it finishes. */
 export interface RenderTool {
@@ -19,6 +26,13 @@ export interface RenderTool {
 	result?: WireToolResult;
 }
 
+/** The spinner row the editor border shows, one activity at a time the way the interactive mode does. */
+export type RenderIndicator =
+	| { kind: "working" }
+	| { kind: "retry"; attempt: number; maxAttempts: number; delayMs: number }
+	| { kind: "compaction"; reason: CompactionReason }
+	| { kind: "branch_summary" };
+
 /** Everything a renderer needs besides the theme. */
 export interface RenderState {
 	session: SessionState;
@@ -29,6 +43,7 @@ export interface RenderState {
 	liveFinalized: boolean;
 	tools: Map<string, RenderTool>;
 	queue: { steering: string[]; followUp: string[] };
+	indicator?: RenderIndicator;
 	lastSeq: number;
 	/** Counts snapshots; a change means the transcript must be rebuilt from scratch. */
 	snapshotEpoch: number;
@@ -84,7 +99,10 @@ function applySessionEvent(state: RenderState, event: SessionEvent): RenderState
 	switch (event.type) {
 		case "agent_start":
 			return withStreaming(state, true);
+		case "turn_start":
+			return { ...state, indicator: { kind: "working" } };
 		case "agent_end":
+			return withIndicator(withStreaming(state, false), clearedIndicator(state.indicator, "working"));
 		case "agent_settled":
 			return withStreaming(state, false);
 		case "message_start":
@@ -166,7 +184,32 @@ function applySessionEvent(state: RenderState, event: SessionEvent): RenderState
 		case "thinking_level_changed":
 			return { ...state, session: { ...state.session, thinkingLevel: event.level } };
 		case "compaction_start":
-			return state;
+			return { ...state, indicator: { kind: "compaction", reason: event.reason } };
+		case "compaction_end":
+			return withIndicator(state, clearedIndicator(state.indicator, "compaction"));
+		case "auto_retry_start":
+		case "summarization_retry_scheduled":
+			return {
+				...state,
+				indicator: {
+					kind: "retry",
+					attempt: event.attempt,
+					maxAttempts: event.maxAttempts,
+					delayMs: event.delayMs,
+				},
+			};
+		case "auto_retry_end":
+			return withIndicator(state, clearedIndicator(state.indicator, "retry"));
+		case "summarization_retry_attempt_start":
+			return {
+				...state,
+				indicator:
+					event.source === "branchSummary"
+						? { kind: "branch_summary" }
+						: { kind: "compaction", reason: event.reason },
+			};
+		case "summarization_retry_finished":
+			return withIndicator(state, clearedIndicator(state.indicator, "retry"));
 		default:
 			return state;
 	}
@@ -185,6 +228,19 @@ function withTool(state: RenderState, tool: RenderTool): RenderState {
 	const tools = new Map(state.tools);
 	tools.set(tool.toolCallId, tool);
 	return { ...state, tools };
+}
+
+/** Replaces the indicator unless it has the given kind, in which case the indicator stays as it is. */
+function clearedIndicator(
+	indicator: RenderIndicator | undefined,
+	kind: RenderIndicator["kind"],
+): RenderIndicator | undefined {
+	return indicator?.kind === kind ? undefined : indicator;
+}
+
+/** Stores the indicator; an unchanged one keeps the note that nothing moved. */
+function withIndicator(state: RenderState, indicator: RenderIndicator | undefined): RenderState {
+	return state.indicator === indicator ? state : { ...state, indicator };
 }
 
 /** Keeps the streaming flag and the entries in step with the session they describe. */

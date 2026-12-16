@@ -12,7 +12,7 @@ import { runAttachedClient } from "../../../tui-client/src/main.ts";
 import type { AgentSessionEvent } from "../../src/core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.ts";
 import { BlobStore } from "../../src/core/blob-store.ts";
-import type { ExtensionUIContext } from "../../src/core/extensions/index.ts";
+import type { ExtensionError, ExtensionUIContext } from "../../src/core/extensions/index.ts";
 import { SessionServer } from "../../src/modes/serve/session-server.ts";
 import { type SocketServer, startSocketServer } from "../../src/modes/serve/socket-transport.ts";
 
@@ -40,10 +40,12 @@ function fakeRuntime(): {
 	emit: (event: AgentSessionEvent) => void;
 	prompts: string[];
 	ui: () => ExtensionUIContext | undefined;
+	onError: () => ((error: ExtensionError) => void) | undefined;
 } {
 	const subscribers = new Set<(event: AgentSessionEvent) => void>();
 	const prompts: string[] = [];
 	let ui: ExtensionUIContext | undefined;
+	let onError: ((error: ExtensionError) => void) | undefined;
 	const session = {
 		sessionId: "session-1",
 		sessionFile: "/tmp/session-1.jsonl",
@@ -62,8 +64,12 @@ function fakeRuntime(): {
 			subscribers.add(handler);
 			return () => subscribers.delete(handler);
 		},
-		bindExtensions: async (options: { uiContext?: ExtensionUIContext }) => {
+		bindExtensions: async (options: {
+			uiContext?: ExtensionUIContext;
+			onError?: (error: ExtensionError) => void;
+		}) => {
 			ui = options.uiContext;
+			onError = options.onError;
 		},
 		sessionManager: { getEntries: () => [], getCwd: () => "/tmp", getSessionName: () => undefined },
 		prompt: async (text: string) => {
@@ -87,6 +93,7 @@ function fakeRuntime(): {
 		},
 		prompts,
 		ui: () => ui,
+		onError: () => onError,
 	};
 }
 
@@ -200,6 +207,50 @@ describe("attach client over a socket", () => {
 			client: { name: "attach-test", version: "0" },
 		});
 		await waitFor(() => terminal.getViewport().join("\n").includes("test-model"));
+		abort.abort();
+		await expect(exiting).resolves.toBe(0);
+	});
+
+	it("draws an extension error with its stack in the transcript", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-attach-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const socketPath = join(dir, "session.sock");
+		const { runtime, onError } = fakeRuntime();
+		const server = new SessionServer({
+			runtimeHost: runtime,
+			server: { name: "pi", version: "test" },
+			blobs: new BlobStore(join(dir, "blobs")),
+		});
+		const socketServer = await startSocketServer({
+			socketPath,
+			onConnection: (connection) => {
+				server.attach(connection);
+				return (line) => server.receive(line);
+			},
+		});
+		cleanups.push(() => socketServer.close());
+		cleanups.push(() => server.dispose());
+
+		const terminal = new VirtualTerminal(100, 40);
+		const abort = new AbortController();
+		const exiting = runAttachedClient({
+			socketPath,
+			cwd: "/tmp",
+			tuiMode: "regular",
+			logDirectory: "/tmp",
+			terminal,
+			signal: abort.signal,
+			client: { name: "attach-test", version: "0" },
+		});
+		await waitFor(() => terminal.getViewport().join("\n").includes("test-model"));
+		onError()?.({
+			extensionPath: "/tmp/ext.ts",
+			event: "message_end",
+			error: "boom",
+			stack: "Error: boom\n    at handler (/tmp/ext.ts:1:2)",
+		});
+		await waitFor(() => terminal.getViewport().join("\n").includes('Extension "/tmp/ext.ts" error: boom'));
+		expect(terminal.getViewport().join("\n")).toContain("at handler (/tmp/ext.ts:1:2)");
 		abort.abort();
 		await expect(exiting).resolves.toBe(0);
 	});

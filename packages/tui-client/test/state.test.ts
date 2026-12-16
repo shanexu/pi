@@ -199,6 +199,63 @@ describe("model changes", () => {
 	});
 });
 
+describe("activity indicator", () => {
+	function apply(state: ReturnType<typeof stateFromSnapshot>, event: Parameters<typeof applyServerRecord>[1]) {
+		return applyServerRecord(state, event);
+	}
+
+	it("shows working from turn start until agent_end", () => {
+		let state = stateFromSnapshot(snapshot());
+		state = apply(state, { type: "event", seq: 1, event: { type: "turn_start" } });
+		expect(state.indicator).toEqual({ kind: "working" });
+		state = apply(state, { type: "event", seq: 2, event: { type: "agent_end", messages: [], willRetry: false } });
+		expect(state.indicator).toBeUndefined();
+	});
+
+	it("shows compaction, retry and branch summary in turn", () => {
+		let state = stateFromSnapshot(snapshot());
+		state = apply(state, {
+			type: "event",
+			seq: 1,
+			event: { type: "compaction_start", reason: "threshold" },
+		});
+		expect(state.indicator).toEqual({ kind: "compaction", reason: "threshold" });
+		state = apply(state, {
+			type: "event",
+			seq: 2,
+			event: { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 2000, errorMessage: "busy" },
+		});
+		expect(state.indicator).toEqual({ kind: "retry", attempt: 1, maxAttempts: 3, delayMs: 2000 });
+		state = apply(state, {
+			type: "event",
+			seq: 3,
+			event: { type: "auto_retry_end", success: false, attempt: 1, finalError: "busy" },
+		});
+		expect(state.indicator).toBeUndefined();
+		state = apply(state, {
+			type: "event",
+			seq: 4,
+			event: { type: "summarization_retry_attempt_start", source: "branchSummary" },
+		});
+		expect(state.indicator).toEqual({ kind: "branch_summary" });
+	});
+
+	it("keeps a retry indicator when an unrelated compaction ends", () => {
+		let state = stateFromSnapshot(snapshot());
+		state = apply(state, {
+			type: "event",
+			seq: 1,
+			event: { type: "auto_retry_start", attempt: 1, maxAttempts: 2, delayMs: 1000, errorMessage: "busy" },
+		});
+		state = apply(state, {
+			type: "event",
+			seq: 2,
+			event: { type: "compaction_end", reason: "manual", result: undefined, aborted: true, willRetry: false },
+		});
+		expect(state.indicator).toMatchObject({ kind: "retry" });
+	});
+});
+
 describe("fixture replay", () => {
 	it("reaches the recorded tail after one turn", () => {
 		const lines = readFileSync(new URL("./fixtures/turn.jsonl", import.meta.url), "utf8")

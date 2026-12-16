@@ -15,6 +15,7 @@ import {
 	type ServerRecordDraft,
 	serializeServerRecord,
 } from "@earendil-works/pi-protocol";
+import { APP_TITLE } from "../../config.ts";
 import type { AgentSessionEvent } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { type BlobStore, defaultBlobStore } from "../../core/blob-store.ts";
@@ -193,6 +194,7 @@ export class SessionServer {
 			type: "welcome",
 			protocolVersion: this.protocolVersion,
 			server: this.server,
+			appTitle: APP_TITLE,
 			session: { id: session.sessionId, cwd: session.sessionManager.getCwd(), name: session.sessionName },
 			blobsDir: this.blobs.dir,
 			capabilities: ["bash", "extension-ui"],

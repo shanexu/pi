@@ -5,9 +5,10 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ScrollViewScrollbar, Terminal, WheelScrollLines } from "@earendil-works/pi-tui";
+import { basename, join } from "node:path";
+import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ServerRecord } from "@earendil-works/pi-protocol";
+import type { ScrollViewScrollbar, Terminal, TUI, WheelScrollLines } from "@earendil-works/pi-tui";
 import {
 	CombinedAutocompleteProvider,
 	Container,
@@ -25,13 +26,20 @@ import { extensionForImageMimeType, readClipboardImage } from "./clipboard-image
 import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "./commands/index.ts";
 import { FooterComponent, parseFooterState } from "./components/footer.ts";
 import { keyText } from "./components/keybinding-hints.ts";
-import { WorkingIndicatorComponent } from "./components/working-indicator.ts";
+import {
+	BranchSummaryStatusIndicator,
+	CompactionStatusIndicator,
+	RetryStatusIndicator,
+	type StatusIndicator,
+	WorkingStatusIndicator,
+} from "./components/status-indicator.ts";
 import { ClientEditor } from "./editor.ts";
 import { handleExtensionUIRequest } from "./extension-ui.ts";
 import { editInExternalEditor } from "./external-editor.ts";
 import type { AppKeybinding } from "./keybindings.ts";
 import { KeybindingsManager } from "./keybindings-manager.ts";
 import { createInteractiveTui } from "./renderer.ts";
+import type { RenderIndicator } from "./state.ts";
 import { initTheme, theme } from "./theme/theme.ts";
 import { TranscriptView } from "./transcript.ts";
 
@@ -95,9 +103,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	const widgetsBelow = new Container();
 	const footer = new FooterComponent();
 	const liveArea = new Container();
-	const working = new WorkingIndicatorComponent(tui);
 	const queueRows = new Container();
-	liveArea.addChild(working);
 	liveArea.addChild(queueRows);
 	const sessionCommands = new Set<string>();
 	const keybindings =
@@ -126,28 +132,51 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		"app.editor.external": () => void openExternalEditor(),
 		"app.suspend": () => suspendClient(),
 	};
-	const editor = new ClientEditor(tui, keybindings, {
-		onPrompt: (text) => {
-			void handleSubmission(text);
+	const editor = new ClientEditor(
+		tui,
+		keybindings,
+		{
+			onPrompt: (text) => {
+				void handleSubmission(text);
+			},
+			onFollowUp: (text) => {
+				client.send({ type: "follow_up", message: text });
+			},
+			onPasteImage: () => {
+				void pasteFromClipboard();
+			},
+			onDetach: () => {
+				client.close();
+				finish?.();
+			},
+			onRestoreQueues: (restoreOptions) => {
+				void restoreQueues(restoreOptions).catch((error: unknown) => {
+					addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
+				});
+			},
+			isStreaming: () => client.current?.session.isStreaming === true,
+			actions,
 		},
-		onFollowUp: (text) => {
-			client.send({ type: "follow_up", message: text });
-		},
-		onPasteImage: () => {
-			void pasteFromClipboard();
-		},
-		onDetach: () => {
-			client.close();
-			finish?.();
-		},
-		onRestoreQueues: (restoreOptions) => {
-			void restoreQueues(restoreOptions).catch((error: unknown) => {
-				addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
-			});
-		},
-		isStreaming: () => client.current?.session.isStreaming === true,
-		actions,
-	});
+		{ embedWorkingStatus: true },
+	);
+	let shownIndicator: RenderIndicator | undefined;
+	let indicatorComponent: StatusIndicator | undefined;
+	const syncIndicator = (next: RenderIndicator | undefined): void => {
+		if (sameIndicator(shownIndicator, next)) return;
+		indicatorComponent?.dispose();
+		shownIndicator = next;
+		indicatorComponent = next === undefined ? undefined : editorStatusIndicator(tui, editor, next);
+		editor.setWorkingStatusIndicator(indicatorComponent);
+	};
+	const updateBorderColor = (level: ThinkingLevel): void => {
+		editor.borderColor = editor.getText().trimStart().startsWith("!")
+			? theme.getBashModeBorderColor()
+			: theme.getThinkingBorderColor(level || "off");
+		indicatorComponent?.invalidate();
+		tui.requestRender();
+	};
+	editor.onChange = () => updateBorderColor(client.current?.session.thinkingLevel ?? "off");
+	updateBorderColor("off");
 	if (isViewportTUI(tui)) {
 		// The fullscreen renderer shows a scrollable transcript above a docked input area instead of the main-screen
 		// scrollback, so the same containers are laid out by a viewport that owns the layout.
@@ -311,6 +340,18 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		}
 	}
 
+	/** Draws an extension failure in the transcript the way `showExtensionError` does. */
+	function addExtensionError(record: Extract<ServerRecord, { type: "extension_error" }>): void {
+		transcript.addChild(new Text(theme.fg("error", `Extension "${record.extensionPath}" error: ${record.error}`)));
+		if (record.stack !== undefined) {
+			const stackLines = record.stack.split("\n").slice(1);
+			if (stackLines.length > 0) {
+				transcript.addChild(new Text(theme.fg("dim", stackLines.map((line) => `  ${line.trim()}`).join("\n"))));
+			}
+		}
+		tui.requestRender();
+	}
+
 	/** Runs a built-in command from a keybinding the way typing it would. */
 	async function runClientCommand(text: string): Promise<void> {
 		const outcome = await executeCommand(parseCommandInput(text), host);
@@ -470,6 +511,16 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		footerTimer = timer;
 	}
 
+	let appTitle = "pi";
+	let lastTitle: string | undefined;
+	const updateTitle = (session: { cwd: string; name?: string }): void => {
+		const title = session.name
+			? `${appTitle} - ${session.name} - ${basename(session.cwd)}`
+			: `${appTitle} - ${basename(session.cwd)}`;
+		if (title === lastTitle) return;
+		lastTitle = title;
+		tui.terminal.setTitle(title);
+	};
 	let historyEpoch = -1;
 	const blobs = new BlobReader();
 	const view = new TranscriptView({
@@ -488,7 +539,9 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			}
 		}
 		view.update(next);
-		working.setStreaming(next.session.isStreaming);
+		updateTitle(next.session.session);
+		syncIndicator(next.indicator);
+		updateBorderColor(next.session.thinkingLevel);
 		queueRows.clear();
 		for (const message of next.queue.steering) {
 			queueRows.addChild(new Text(theme.fg("dim", `Steering: ${preview(message)}`)));
@@ -507,6 +560,12 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	client.onRecord((record) => {
 		if (record.type === "welcome") {
 			blobs.setDirectory(record.blobsDir);
+			appTitle = record.appTitle ?? record.server.name;
+			updateTitle(record.session);
+			return;
+		}
+		if (record.type === "extension_error") {
+			addExtensionError(record);
 			return;
 		}
 		if (record.type !== "extension_ui_request") {
@@ -531,6 +590,8 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				exitCode = EXIT_FAILED;
 			}
 		}
+		indicatorComponent?.dispose();
+		indicatorComponent = undefined;
 		tui.stop();
 		finish?.();
 	});
@@ -552,6 +613,42 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	await ended;
 	tui.stop();
 	return exitCode;
+}
+
+/** Whether two indicators describe the same activity; identity alone would rebuild a countdown on every delta. */
+function sameIndicator(a: RenderIndicator | undefined, b: RenderIndicator | undefined): boolean {
+	if (a === undefined || b === undefined) {
+		return a === b;
+	}
+	if (a.kind !== b.kind) {
+		return false;
+	}
+	switch (a.kind) {
+		case "working":
+		case "branch_summary":
+			return true;
+		case "retry":
+			return (
+				b.kind === "retry" && a.attempt === b.attempt && a.maxAttempts === b.maxAttempts && a.delayMs === b.delayMs
+			);
+		case "compaction":
+			return b.kind === "compaction" && a.reason === b.reason;
+	}
+}
+
+/** Builds the spinner row for one indicator, coloured like the editor border when the interactive mode embeds it. */
+function editorStatusIndicator(tui: TUI, editor: ClientEditor, indicator: RenderIndicator): StatusIndicator {
+	const borderColor = (text: string) => editor.borderColor(text);
+	switch (indicator.kind) {
+		case "working":
+			return new WorkingStatusIndicator(tui, "Working", undefined, borderColor);
+		case "retry":
+			return new RetryStatusIndicator(tui, indicator.attempt, indicator.maxAttempts, indicator.delayMs);
+		case "compaction":
+			return new CompactionStatusIndicator(tui, indicator.reason, borderColor);
+		case "branch_summary":
+			return new BranchSummaryStatusIndicator(tui);
+	}
 }
 
 // Response payloads are `unknown` on the wire; this reader is the client's trust boundary for the command list.
