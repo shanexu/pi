@@ -12,6 +12,8 @@ export type {
 	CustomMessage,
 } from "./messages.ts";
 export * from "./records.ts";
+export * from "./results.ts";
+export * from "./session.ts";
 export * from "./slash-command.ts";
 export * from "./snapshot.ts";
 export * from "./socket-path.ts";

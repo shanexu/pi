@@ -3,6 +3,7 @@
  * client can type its reducer without depending on the server package.
  */
 import type { AgentEvent, AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { Usage } from "@earendil-works/pi-ai";
 import type { WireEntry } from "./snapshot.ts";
 
 export type CompactionReason = "manual" | "threshold" | "overflow";
@@ -12,6 +13,8 @@ export interface WireCompactionResult {
 	firstKeptEntryId: string;
 	tokensBefore: number;
 	estimatedTokensAfter?: number;
+	usage?: Usage;
+	details?: unknown;
 }
 
 export type SessionEvent =

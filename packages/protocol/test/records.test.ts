@@ -3,7 +3,7 @@ import { PROTOCOL_VERSION, parseClientLine, serializeServerRecord } from "../src
 
 it("round-trips an event record with its seq", () => {
 	const line = serializeServerRecord({ type: "event", seq: 7, event: { type: "agent_start" } as never });
-	expect(line.includes("\n")).toBe(false);
+	expect(line.endsWith("\n")).toBe(true);
 	expect(JSON.parse(line)).toMatchObject({ type: "event", seq: 7 });
 });
 

@@ -4,7 +4,13 @@
  * The RPC transport, the stdio transport and the session server all run the same commands; this
  * module holds the switch and nothing that writes to a socket, a stream or the terminal.
  */
-import type { Command, SlashCommand } from "@earendil-works/pi-protocol";
+import type {
+	Command,
+	CommandResultMap,
+	CommandResultOf,
+	CommandType,
+	SlashCommand,
+} from "@earendil-works/pi-protocol";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { prefixAutocompleteDescription } from "../../core/autocomplete-description.ts";
 import { buildFooterState } from "./footer.ts";
@@ -27,13 +33,18 @@ export interface CommandContext {
 }
 
 /** The reply a command produces, as data or a message the transport turns into an error response. */
-export type CommandReply = { data?: unknown; error?: string };
+export type CommandReply = { data?: CommandResultMap[CommandType]; error?: string };
 
 export type CommandOutcome =
-	| { kind: "reply"; data?: unknown }
+	| { kind: "reply"; data?: CommandResultMap[CommandType] }
 	| { kind: "reply-later"; reply: Promise<CommandReply> }
 	| { kind: "error"; error: string }
 	| { kind: "unknown"; type: string };
+
+/** A reply whose data the protocol types for this command. */
+function reply<K extends CommandType>(_command: K, data: CommandResultOf<K>): CommandOutcome {
+	return { kind: "reply", data };
+}
 
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -75,12 +86,12 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 
 		case "steer": {
 			const disposition = await session.steer(command.message, command.images, { source: "rpc" });
-			return { kind: "reply", data: { disposition } };
+			return reply("steer", { disposition });
 		}
 
 		case "follow_up": {
 			const disposition = await session.followUp(command.message, command.images, { source: "rpc" });
-			return { kind: "reply", data: { disposition } };
+			return reply("follow_up", { disposition });
 		}
 
 		case "abort": {
@@ -89,13 +100,13 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		}
 
 		case "clear_queue": {
-			return { kind: "reply", data: session.clearQueue() };
+			return reply("clear_queue", session.clearQueue());
 		}
 
 		case "new_session": {
 			const options = command.parentSession ? { parentSession: command.parentSession } : undefined;
 			const result = await ctx.runtimeHost.newSession(options);
-			return { kind: "reply", data: result };
+			return reply("new_session", result);
 		}
 
 		// =================================================================
@@ -103,27 +114,24 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		// =================================================================
 
 		case "get_footer": {
-			return { kind: "reply", data: buildFooterState(session) };
+			return reply("get_footer", buildFooterState(session));
 		}
 
 		case "get_state": {
-			return {
-				kind: "reply",
-				data: {
-					model: session.model,
-					thinkingLevel: session.thinkingLevel,
-					isStreaming: session.isStreaming,
-					isCompacting: session.isCompacting,
-					steeringMode: session.steeringMode,
-					followUpMode: session.followUpMode,
-					sessionFile: session.sessionFile,
-					sessionId: session.sessionId,
-					sessionName: session.sessionName,
-					autoCompactionEnabled: session.autoCompactionEnabled,
-					messageCount: session.messages.length,
-					pendingMessageCount: session.pendingMessageCount,
-				},
-			};
+			return reply("get_state", {
+				model: session.model,
+				thinkingLevel: session.thinkingLevel,
+				isStreaming: session.isStreaming,
+				isCompacting: session.isCompacting,
+				steeringMode: session.steeringMode,
+				followUpMode: session.followUpMode,
+				sessionFile: session.sessionFile,
+				sessionId: session.sessionId,
+				sessionName: session.sessionName,
+				autoCompactionEnabled: session.autoCompactionEnabled,
+				messageCount: session.messages.length,
+				pendingMessageCount: session.pendingMessageCount,
+			});
 		}
 
 		// =================================================================
@@ -137,17 +145,17 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 				return { kind: "error", error: `Model not found: ${command.provider}/${command.modelId}` };
 			}
 			await session.setModel(model);
-			return { kind: "reply", data: model };
+			return reply("set_model", model);
 		}
 
 		case "cycle_model": {
 			const result = await session.cycleModel(command.direction ?? "forward");
-			return { kind: "reply", data: result ?? null };
+			return reply("cycle_model", result ?? null);
 		}
 
 		case "get_available_models": {
 			const models = session.modelRuntime.getAvailableSnapshot();
-			return { kind: "reply", data: { models } };
+			return reply("get_available_models", { models });
 		}
 
 		// =================================================================
@@ -161,12 +169,12 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 
 		case "cycle_thinking_level": {
 			const level = session.cycleThinkingLevel();
-			return { kind: "reply", data: level ? { level } : null };
+			return reply("cycle_thinking_level", level ? { level } : null);
 		}
 
 		case "get_available_thinking_levels": {
 			const levels = session.getAvailableThinkingLevels();
-			return { kind: "reply", data: { levels } };
+			return reply("get_available_thinking_levels", { levels });
 		}
 
 		// =================================================================
@@ -189,7 +197,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 
 		case "compact": {
 			const result = await session.compact(command.customInstructions);
-			return { kind: "reply", data: result };
+			return reply("compact", result);
 		}
 
 		case "set_auto_compaction": {
@@ -227,7 +235,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 				session.recordBashResult(command.command, eventResult.result, {
 					excludeFromContext: command.excludeFromContext,
 				});
-				return { kind: "reply", data: eventResult.result };
+				return reply("bash", eventResult.result);
 			}
 
 			const result = await session.executeBash(command.command, undefined, {
@@ -235,7 +243,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 				id: command.id,
 				operations: eventResult?.operations,
 			});
-			return { kind: "reply", data: result };
+			return reply("bash", result);
 		}
 
 		case "abort_bash": {
@@ -248,22 +256,22 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		// =================================================================
 
 		case "get_session_stats": {
-			return { kind: "reply", data: session.getSessionStats() };
+			return reply("get_session_stats", session.getSessionStats());
 		}
 
 		case "export_html": {
 			const path = await session.exportToHtml(command.outputPath);
-			return { kind: "reply", data: { path } };
+			return reply("export_html", { path });
 		}
 
 		case "switch_session": {
 			const result = await ctx.runtimeHost.switchSession(command.sessionPath);
-			return { kind: "reply", data: result };
+			return reply("switch_session", result);
 		}
 
 		case "fork": {
 			const result = await ctx.runtimeHost.fork(command.entryId);
-			return { kind: "reply", data: { text: result.selectedText, cancelled: result.cancelled } };
+			return reply("fork", { text: result.selectedText, cancelled: result.cancelled });
 		}
 
 		case "clone": {
@@ -272,12 +280,12 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 				return { kind: "error", error: "Cannot clone session: no current entry selected" };
 			}
 			const result = await ctx.runtimeHost.fork(leafId, { position: "at" });
-			return { kind: "reply", data: { cancelled: result.cancelled } };
+			return reply("clone", { cancelled: result.cancelled });
 		}
 
 		case "get_fork_messages": {
 			const messages = session.getUserMessagesForForking();
-			return { kind: "reply", data: { messages } };
+			return reply("get_fork_messages", { messages });
 		}
 
 		case "get_entries": {
@@ -290,16 +298,16 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 				}
 				entries = entries.slice(sinceIndex + 1);
 			}
-			return { kind: "reply", data: { entries, leafId: sessionManager.getLeafId() } };
+			return reply("get_entries", { entries, leafId: sessionManager.getLeafId() });
 		}
 
 		case "get_tree": {
 			const sessionManager = session.sessionManager;
-			return { kind: "reply", data: { tree: sessionManager.getTree(), leafId: sessionManager.getLeafId() } };
+			return reply("get_tree", { tree: sessionManager.getTree(), leafId: sessionManager.getLeafId() });
 		}
 
 		case "get_last_assistant_text": {
-			return { kind: "reply", data: { text: session.getLastAssistantText() } };
+			return reply("get_last_assistant_text", { text: session.getLastAssistantText() ?? null });
 		}
 
 		case "set_session_name": {
@@ -316,7 +324,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		// =================================================================
 
 		case "get_messages": {
-			return { kind: "reply", data: { messages: session.messages } };
+			return reply("get_messages", { messages: session.messages });
 		}
 
 		// =================================================================
@@ -353,7 +361,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 				});
 			}
 
-			return { kind: "reply", data: { commands } };
+			return reply("get_commands", { commands });
 		}
 
 		default: {

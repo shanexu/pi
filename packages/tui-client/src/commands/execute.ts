@@ -2,31 +2,11 @@
  * Runs one parsed editor submission: built-in commands through the protocol, session commands through a
  * prompt, and everything else as a rendered error or a plain prompt.
  */
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { CLIENT_SLASH_COMMANDS } from "./builtin.ts";
 import type { CommandHost } from "./host.ts";
 import type { ParsedInput } from "./parse.ts";
 
 export type CommandOutcome = { kind: "handled"; text?: string } | { kind: "prompt"; text: string } | { kind: "detach" };
-
-interface ModelSummary {
-	provider: string;
-	id: string;
-}
-
-interface SessionStateSummary {
-	sessionId: string;
-	sessionName?: string;
-	sessionFile?: string;
-	model: ModelSummary;
-	thinkingLevel: string;
-}
-
-interface SessionStatsSummary {
-	totalMessages: number;
-	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
-	cost: number;
-}
 
 export async function executeCommand(input: ParsedInput, host: CommandHost): Promise<CommandOutcome> {
 	switch (input.kind) {
@@ -105,10 +85,7 @@ function helpText(): string {
 }
 
 async function runModelCommand(args: string, host: CommandHost): Promise<CommandOutcome> {
-	const models = readModels(await host.call({ type: "get_available_models" }));
-	if (models === undefined) {
-		return { kind: "handled", text: "Error: the session sent no model list." };
-	}
+	const { models } = await host.call({ type: "get_available_models" });
 	if (args.length === 0) {
 		const lines = ["Models:", ""];
 		for (const model of models.slice(0, 20)) {
@@ -122,26 +99,23 @@ async function runModelCommand(args: string, host: CommandHost): Promise<Command
 	const matches = models.filter((model) => `${model.provider}/${model.id}` === args || model.id === args);
 	const candidates =
 		matches.length > 0 ? matches : models.filter((model) => `${model.provider}/${model.id}`.includes(args));
-	if (candidates.length === 0) {
+	const [chosen, second] = candidates;
+	if (chosen === undefined) {
 		return { kind: "handled", text: `No model matches ${args}. Run /model to list them.` };
 	}
-	if (candidates.length > 1) {
+	if (second !== undefined) {
 		const list = candidates
 			.slice(0, 8)
 			.map((model) => `${model.provider}/${model.id}`)
 			.join(", ");
 		return { kind: "handled", text: `Several models match ${args}: ${list}` };
 	}
-	const chosen = candidates[0] as ModelSummary;
 	await host.call({ type: "set_model", provider: chosen.provider, modelId: chosen.id });
 	return { kind: "handled", text: `Model: ${chosen.provider}/${chosen.id}` };
 }
 
 async function runThinkingCommand(args: string, host: CommandHost): Promise<CommandOutcome> {
-	const levels = readThinkingLevels(await host.call({ type: "get_available_thinking_levels" }));
-	if (levels === undefined) {
-		return { kind: "handled", text: "Error: the session sent no thinking levels." };
-	}
+	const { levels } = await host.call({ type: "get_available_thinking_levels" });
 	if (args.length === 0) {
 		return { kind: "handled", text: `Thinking levels: ${levels.join(", ")}` };
 	}
@@ -167,13 +141,11 @@ async function runNameCommand(args: string, host: CommandHost): Promise<CommandO
 }
 
 async function runSessionCommand(host: CommandHost): Promise<CommandOutcome> {
-	const state = readSessionState(await host.call({ type: "get_state" }));
-	if (state === undefined) {
-		return { kind: "handled", text: "Error: the session sent no state." };
-	}
+	const state = await host.call({ type: "get_state" });
+	const model = state.model === undefined ? "(none)" : `${state.model.provider}/${state.model.id}`;
 	const lines = [
 		`Session: ${state.sessionName ?? "(unnamed)"} (${state.sessionId})`,
-		`Model: ${state.model.provider}/${state.model.id}`,
+		`Model: ${model}`,
 		`Thinking: ${state.thinkingLevel}`,
 	];
 	if (state.sessionFile !== undefined) {
@@ -183,10 +155,7 @@ async function runSessionCommand(host: CommandHost): Promise<CommandOutcome> {
 }
 
 async function runStatusCommand(host: CommandHost): Promise<CommandOutcome> {
-	const stats = readSessionStats(await host.call({ type: "get_session_stats" }));
-	if (stats === undefined) {
-		return { kind: "handled", text: "Error: the session sent no statistics." };
-	}
+	const stats = await host.call({ type: "get_session_stats" });
 	const { tokens } = stats;
 	const cost = stats.cost === 0 ? "$0.00" : `$${stats.cost.toFixed(4)}`;
 	return {
@@ -200,123 +169,17 @@ async function runStatusCommand(host: CommandHost): Promise<CommandOutcome> {
 }
 
 async function runExportCommand(args: string, host: CommandHost): Promise<CommandOutcome> {
-	const data = await host.call(
+	const { path } = await host.call(
 		args.length === 0 ? { type: "export_html" } : { type: "export_html", outputPath: args },
 	);
-	const path = readExportedPath(data);
-	if (path === undefined) {
-		return { kind: "handled", text: "Exported." };
-	}
 	return { kind: "handled", text: `Exported: ${path}` };
 }
 
 async function runCopyCommand(host: CommandHost): Promise<CommandOutcome> {
-	const text = readLastAssistantText(await host.call({ type: "get_last_assistant_text" }));
-	if (text === undefined || text.length === 0) {
+	const { text } = await host.call({ type: "get_last_assistant_text" });
+	if (text === null || text.length === 0) {
 		return { kind: "handled", text: "No agent message to copy." };
 	}
 	const copied = await host.copyText(text);
 	return { kind: "handled", text: copied ? "Copied." : "Error: no clipboard available." };
-}
-
-// Response payloads are `unknown` on the wire; these readers are the client's only trust boundary for them.
-function readModels(data: unknown): ModelSummary[] | undefined {
-	if (!isRecord(data) || !Array.isArray(data.models)) {
-		return undefined;
-	}
-	const models: ModelSummary[] = [];
-	for (const entry of data.models) {
-		if (isRecord(entry) && typeof entry.provider === "string" && typeof entry.id === "string") {
-			models.push({ provider: entry.provider, id: entry.id });
-		}
-	}
-	return models;
-}
-
-const THINKING_LEVELS: ReadonlySet<string> = new Set<ThinkingLevel>([
-	"off",
-	"minimal",
-	"low",
-	"medium",
-	"high",
-	"xhigh",
-]);
-
-function readThinkingLevels(data: unknown): ThinkingLevel[] | undefined {
-	if (!isRecord(data) || !Array.isArray(data.levels)) {
-		return undefined;
-	}
-	return data.levels.filter(
-		(level): level is ThinkingLevel => typeof level === "string" && THINKING_LEVELS.has(level),
-	);
-}
-
-function readSessionState(data: unknown): SessionStateSummary | undefined {
-	if (!isRecord(data) || typeof data.sessionId !== "string" || typeof data.thinkingLevel !== "string") {
-		return undefined;
-	}
-	const model = readModel(data.model);
-	if (model === undefined) {
-		return undefined;
-	}
-	return {
-		sessionId: data.sessionId,
-		model,
-		thinkingLevel: data.thinkingLevel,
-		...(typeof data.sessionName === "string" ? { sessionName: data.sessionName } : {}),
-		...(typeof data.sessionFile === "string" ? { sessionFile: data.sessionFile } : {}),
-	};
-}
-
-function readModel(data: unknown): ModelSummary | undefined {
-	if (!isRecord(data) || typeof data.provider !== "string" || typeof data.id !== "string") {
-		return undefined;
-	}
-	return { provider: data.provider, id: data.id };
-}
-
-function readSessionStats(data: unknown): SessionStatsSummary | undefined {
-	if (!isRecord(data) || typeof data.totalMessages !== "number" || typeof data.cost !== "number") {
-		return undefined;
-	}
-	const tokens = data.tokens;
-	if (!isRecord(tokens)) {
-		return undefined;
-	}
-	const input = numberField(tokens, "input");
-	const output = numberField(tokens, "output");
-	const cacheRead = numberField(tokens, "cacheRead");
-	const cacheWrite = numberField(tokens, "cacheWrite");
-	const total = numberField(tokens, "total");
-	if (
-		input === undefined ||
-		output === undefined ||
-		cacheRead === undefined ||
-		cacheWrite === undefined ||
-		total === undefined
-	) {
-		return undefined;
-	}
-	return {
-		totalMessages: data.totalMessages,
-		cost: data.cost,
-		tokens: { input, output, cacheRead, cacheWrite, total },
-	};
-}
-
-function readExportedPath(data: unknown): string | undefined {
-	return isRecord(data) && typeof data.path === "string" ? data.path : undefined;
-}
-
-function readLastAssistantText(data: unknown): string | undefined {
-	return isRecord(data) && typeof data.text === "string" ? data.text : undefined;
-}
-
-function numberField(record: Record<string, unknown>, key: string): number | undefined {
-	const value = record[key];
-	return typeof value === "number" ? value : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null;
 }

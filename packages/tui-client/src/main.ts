@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { ServerRecord } from "@earendil-works/pi-protocol";
+import type { CommandFor, CommandResultOf, CommandType, ServerRecord, SlashCommand } from "@earendil-works/pi-protocol";
 import type { ScrollViewScrollbar, Terminal, TUI, WheelScrollLines } from "@earendil-works/pi-tui";
 import {
 	CombinedAutocompleteProvider,
@@ -210,13 +210,15 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	const statusRows = new Map<string, Text>();
 	const widgetRows = new Map<string, { text: Text; placement: "aboveEditor" | "belowEditor" }>();
 	const host: CommandHost = {
-		call: async (command) => {
+		call: async <K extends CommandType>(command: CommandFor<K>) => {
 			const response = await client.request(command);
 			scheduleFooterRefresh();
 			if (!response.success) {
 				throw new Error(response.error ?? `${command.type} failed`);
 			}
-			return response.data;
+			// The server fills response data by the protocol's command result map; the record envelope
+			// types it unknown, so this is where the wire shape is asserted once for all commands.
+			return response.data as CommandResultOf<K>;
 		},
 		send: (command) => client.send(command),
 		sessionCommands: () => sessionCommands,
@@ -369,8 +371,8 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	/** Shift+Tab: advances the session's thinking level and reports it, as the interactive mode does. */
 	async function cycleThinking(): Promise<void> {
 		try {
-			const level = readCycleLevel(await host.call({ type: "cycle_thinking_level" }));
-			addNote(level === null ? "Current model does not support thinking" : `Thinking level: ${level}`);
+			const result = await host.call({ type: "cycle_thinking_level" });
+			addNote(result === null ? "Current model does not support thinking" : `Thinking level: ${result.level}`);
 		} catch (error) {
 			addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -379,13 +381,14 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	/** Ctrl+P / Ctrl+Shift+Alt+P: advances or rewinds the session's model and reports the choice. */
 	async function cycleModel(direction: "forward" | "backward"): Promise<void> {
 		try {
-			const result = readModelCycle(await host.call({ type: "cycle_model", direction }));
+			const result = await host.call({ type: "cycle_model", direction });
 			if (result === null) {
 				addNote("Only one model available");
 				return;
 			}
+			const label = result.model.name.length > 0 ? result.model.name : result.model.id;
 			const thinking = result.thinkingLevel !== "off" ? ` (thinking: ${result.thinkingLevel})` : "";
-			addNote(`Switched to ${result.model}${thinking}`);
+			addNote(`Switched to ${label}${thinking}`);
 		} catch (error) {
 			addNote(`Error: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -393,7 +396,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 
 	/** Empties the server's queue into the editor; while streaming, Escape also aborts the turn. */
 	async function restoreQueues(restoreOptions: { abort?: boolean } = {}): Promise<number> {
-		const queued = readQueue(await host.call({ type: "clear_queue" }));
+		const queued = await host.call({ type: "clear_queue" });
 		const all = [...queued.steering, ...queued.followUp];
 		if (all.length > 0) {
 			const currentText = editor.getExpandedText();
@@ -466,9 +469,9 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 
 	/** Reads the session's own commands and gives the editor completion for them and the built-ins. */
 	async function primeCompletion(): Promise<void> {
-		let commands: Array<{ name: string; description?: string; argumentHint?: string }> = [];
+		let commands: SlashCommand[] = [];
 		try {
-			commands = readSessionCommands(await host.call({ type: "get_commands" }));
+			commands = (await host.call({ type: "get_commands" })).commands;
 		} catch {
 			// A session that cannot list commands still completes the client's built-ins.
 		}
@@ -651,24 +654,6 @@ function editorStatusIndicator(tui: TUI, editor: ClientEditor, indicator: Render
 	}
 }
 
-// Response payloads are `unknown` on the wire; this reader is the client's trust boundary for the command list.
-function readSessionCommands(data: unknown): Array<{ name: string; description?: string }> {
-	if (typeof data !== "object" || data === null || !("commands" in data) || !Array.isArray(data.commands)) {
-		return [];
-	}
-	const commands: Array<{ name: string; description?: string }> = [];
-	for (const entry of data.commands) {
-		if (typeof entry !== "object" || entry === null || !("name" in entry) || typeof entry.name !== "string") {
-			continue;
-		}
-		commands.push({
-			name: entry.name,
-			...("description" in entry && typeof entry.description === "string" ? { description: entry.description } : {}),
-		});
-	}
-	return commands;
-}
-
 /** Shell-quotes a pasted path for `!` bash mode, as the interactive mode does. */
 function quoteIfNeeded(value: string): string {
 	if (value.length > 0 && !/[^a-zA-Z0-9_\-./~:@]/.test(value)) {
@@ -685,43 +670,6 @@ function userHistoryText(content: Extract<AgentMessage, { role: "user" }>["conte
 		.map((block) => block.text)
 		.join("")
 		.trim();
-}
-
-/** The server's reply to `clear_queue`: both queues as plain text arrays. */
-function readQueue(data: unknown): { steering: string[]; followUp: string[] } {
-	if (typeof data !== "object" || data === null) {
-		return { steering: [], followUp: [] };
-	}
-	const read = (key: "steering" | "followUp"): string[] => {
-		if (!(key in data)) return [];
-		const value = (data as Record<string, unknown>)[key];
-		return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
-	};
-	return { steering: read("steering"), followUp: read("followUp") };
-}
-
-/** The server's `cycle_thinking_level` reply: the new level, or null when the model cannot think. */
-function readCycleLevel(data: unknown): string | null {
-	if (typeof data !== "object" || data === null || !("level" in data)) return null;
-	const level = (data as Record<string, unknown>).level;
-	return typeof level === "string" ? level : null;
-}
-
-/** The server's `cycle_model` reply: the chosen model's label and thinking level, or null when there is one model. */
-function readModelCycle(data: unknown): { model: string; thinkingLevel: string } | null {
-	if (typeof data !== "object" || data === null) return null;
-	const record = data as Record<string, unknown>;
-	const model = record.model;
-	const thinkingLevel = typeof record.thinkingLevel === "string" ? record.thinkingLevel : "off";
-	if (typeof model !== "object" || model === null) return null;
-	const fields = model as Record<string, unknown>;
-	const label =
-		typeof fields.name === "string" && fields.name.length > 0
-			? fields.name
-			: typeof fields.id === "string"
-				? fields.id
-				: null;
-	return label === null ? null : { model: label, thinkingLevel };
 }
 
 /** First line of a queued message, shortened so the row above the editor stays one line. */

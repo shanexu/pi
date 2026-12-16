@@ -2,7 +2,7 @@
  * The command layer: parsing, dispatch to protocol calls, and the routes that must never reach the model.
  */
 
-import type { Command } from "@earendil-works/pi-protocol";
+import type { Command, CommandFor, CommandResultOf, CommandType } from "@earendil-works/pi-protocol";
 import { describe, expect, it } from "vitest";
 import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "../src/commands/index.ts";
 
@@ -22,12 +22,13 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 		sent,
 		copied: [],
 		detached: false,
-		call: async (command) => {
+		call: async <K extends CommandType>(command: CommandFor<K>) => {
 			calls.push(command);
 			if (data[command.type] === "fail") {
 				throw new Error("the session said no");
 			}
-			return data[command.type];
+			// The fixture stores one payload per command type; the host contract carries its type on the call.
+			return data[command.type] as CommandResultOf<K>;
 		},
 		send: (command) => {
 			sent.push(command);

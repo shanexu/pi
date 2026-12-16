@@ -5,19 +5,15 @@
  * Responses and events are emitted as JSON lines on stdout.
  */
 
-import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Model } from "@earendil-works/pi-ai";
-import type { PromptDisposition, QueuedInputDisposition, SessionStats } from "../../core/agent-session.ts";
-import type { BashResult } from "../../core/bash-executor.ts";
-import type { CompactionResult } from "../../core/compaction/index.ts";
-import type { SessionEntry, SessionTreeNode } from "../../core/session-manager.ts";
-
-// ============================================================================
-// RPC Commands (stdin)
-// ============================================================================
-
-// The command union and the get_commands payload are the wire protocol's; these names keep v1 imports valid.
-import type { Command as RpcCommand, SlashCommand as RpcSlashCommand } from "@earendil-works/pi-protocol";
+// The command union and response data are the wire protocol's; these names keep v1 imports valid.
+import type {
+	CommandResultOf,
+	DataCommandType,
+	NoDataCommandType,
+	Command as RpcCommand,
+	SlashCommand as RpcSlashCommand,
+	WireSessionRuntimeState,
+} from "@earendil-works/pi-protocol";
 
 export type { RpcCommand, RpcSlashCommand };
 
@@ -25,154 +21,24 @@ export type { RpcCommand, RpcSlashCommand };
 // RPC State
 // ============================================================================
 
-export interface RpcSessionState {
-	model?: Model<any>;
-	thinkingLevel: ThinkingLevel;
-	isStreaming: boolean;
-	isCompacting: boolean;
-	steeringMode: "all" | "one-at-a-time";
-	followUpMode: "all" | "one-at-a-time";
-	sessionFile?: string;
-	sessionId: string;
-	sessionName?: string;
-	autoCompactionEnabled: boolean;
-	messageCount: number;
-	pendingMessageCount: number;
-}
+export type RpcSessionState = WireSessionRuntimeState;
 
 // ============================================================================
 // RPC Responses (stdout)
 // ============================================================================
 
-// Success responses with data
+// Success responses with data: one member per command the protocol types.
 export type RpcResponse =
-	// Prompting
-	| { id?: string; type: "response"; command: "prompt"; success: true; data: { disposition: PromptDisposition } }
-	| { id?: string; type: "response"; command: "steer"; success: true; data: { disposition: QueuedInputDisposition } }
 	| {
-			id?: string;
-			type: "response";
-			command: "follow_up";
-			success: true;
-			data: { disposition: QueuedInputDisposition };
-	  }
-	| { id?: string; type: "response"; command: "abort"; success: true }
-	| {
-			id?: string;
-			type: "response";
-			command: "clear_queue";
-			success: true;
-			data: { steering: string[]; followUp: string[] };
-	  }
-	| { id?: string; type: "response"; command: "new_session"; success: true; data: { cancelled: boolean } }
-
-	// State
-	| { id?: string; type: "response"; command: "get_state"; success: true; data: RpcSessionState }
-
-	// Model
-	| {
-			id?: string;
-			type: "response";
-			command: "set_model";
-			success: true;
-			data: Model<any>;
-	  }
-	| {
-			id?: string;
-			type: "response";
-			command: "cycle_model";
-			success: true;
-			data: { model: Model<any>; thinkingLevel: ThinkingLevel; isScoped: boolean } | null;
-	  }
-	| {
-			id?: string;
-			type: "response";
-			command: "get_available_models";
-			success: true;
-			data: { models: Model<any>[] };
-	  }
-
-	// Thinking
-	| { id?: string; type: "response"; command: "set_thinking_level"; success: true }
-	| {
-			id?: string;
-			type: "response";
-			command: "cycle_thinking_level";
-			success: true;
-			data: { level: ThinkingLevel } | null;
-	  }
-	| {
-			id?: string;
-			type: "response";
-			command: "get_available_thinking_levels";
-			success: true;
-			data: { levels: ThinkingLevel[] };
-	  }
-
-	// Queue modes
-	| { id?: string; type: "response"; command: "set_steering_mode"; success: true }
-	| { id?: string; type: "response"; command: "set_follow_up_mode"; success: true }
-
-	// Compaction
-	| { id?: string; type: "response"; command: "compact"; success: true; data: CompactionResult }
-	| { id?: string; type: "response"; command: "set_auto_compaction"; success: true }
-
-	// Retry
-	| { id?: string; type: "response"; command: "set_auto_retry"; success: true }
-	| { id?: string; type: "response"; command: "abort_retry"; success: true }
-
-	// Bash
-	| { id?: string; type: "response"; command: "bash"; success: true; data: BashResult }
-	| { id?: string; type: "response"; command: "abort_bash"; success: true }
-
-	// Session
-	| { id?: string; type: "response"; command: "get_session_stats"; success: true; data: SessionStats }
-	| { id?: string; type: "response"; command: "export_html"; success: true; data: { path: string } }
-	| { id?: string; type: "response"; command: "switch_session"; success: true; data: { cancelled: boolean } }
-	| { id?: string; type: "response"; command: "fork"; success: true; data: { text: string; cancelled: boolean } }
-	| { id?: string; type: "response"; command: "clone"; success: true; data: { cancelled: boolean } }
-	| {
-			id?: string;
-			type: "response";
-			command: "get_fork_messages";
-			success: true;
-			data: { messages: Array<{ entryId: string; text: string }> };
-	  }
-	| {
-			id?: string;
-			type: "response";
-			command: "get_entries";
-			success: true;
-			data: { entries: SessionEntry[]; leafId: string | null };
-	  }
-	| {
-			id?: string;
-			type: "response";
-			command: "get_tree";
-			success: true;
-			data: { tree: SessionTreeNode[]; leafId: string | null };
-	  }
-	| {
-			id?: string;
-			type: "response";
-			command: "get_last_assistant_text";
-			success: true;
-			data: { text: string | null };
-	  }
-	| { id?: string; type: "response"; command: "set_session_name"; success: true }
-
-	// Messages
-	| { id?: string; type: "response"; command: "get_messages"; success: true; data: { messages: AgentMessage[] } }
-
-	// Commands
-	| {
-			id?: string;
-			type: "response";
-			command: "get_commands";
-			success: true;
-			data: { commands: RpcSlashCommand[] };
-	  }
-
+			[K in DataCommandType]: {
+				id?: string;
+				type: "response";
+				command: K;
+				success: true;
+				data: CommandResultOf<K>;
+			};
+	  }[DataCommandType]
+	| { [K in NoDataCommandType]: { id?: string; type: "response"; command: K; success: true } }[NoDataCommandType]
 	// Error response (any command can fail)
 	| { id?: string; type: "response"; command: string; success: false; error: string };
 
