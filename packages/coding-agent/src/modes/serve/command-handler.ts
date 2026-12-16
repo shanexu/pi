@@ -13,7 +13,22 @@ import type {
 } from "@earendil-works/pi-protocol";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { prefixAutocompleteDescription } from "../../core/autocomplete-description.ts";
+import {
+	deleteSessionFile,
+	importStoredSession,
+	listStoredSessions,
+	renameStoredSession,
+} from "../../core/session-files.ts";
 import { buildFooterState } from "./footer.ts";
+import {
+	applyScopedModelsChange,
+	applySettingChange,
+	applyThemeChange,
+	buildScopedModelsState,
+	buildSettingsView,
+	buildThemeState,
+} from "./settings-view.ts";
+import { applyTrustUpdates, buildTrustState } from "./trust-view.ts";
 
 /** What a command needs from the process it runs in. */
 export interface CommandContext {
@@ -25,6 +40,9 @@ export interface CommandContext {
 			options?: { position?: "before" | "at" },
 		): Promise<{ selectedText?: string; cancelled: boolean }>;
 		switchSession(sessionPath: string): Promise<{ cancelled: boolean }>;
+		importFromJsonl(inputPath: string, cwdOverride?: string): Promise<{ cancelled: boolean }>;
+		/** The process services the commands read, such as the project trust store's agent dir. */
+		services: { agentDir: string };
 	};
 	/** The session commands act on; a switch or fork replaces it. */
 	getSession(): AgentSession;
@@ -316,6 +334,114 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 				return { kind: "error", error: "Session name cannot be empty" };
 			}
 			session.setSessionName(name);
+			return { kind: "reply" };
+		}
+
+		case "navigate_tree": {
+			const result = await session.navigateTree(command.entryId, {
+				summarize: command.summarize,
+				customInstructions: command.customInstructions,
+			});
+			const outcome: CommandResultMap["navigate_tree"] = { cancelled: result.cancelled };
+			if (result.editorText !== undefined) outcome.editorText = result.editorText;
+			if (result.aborted !== undefined) outcome.aborted = result.aborted;
+			return reply("navigate_tree", outcome);
+		}
+
+		case "set_label": {
+			session.sessionManager.appendLabelChange(command.entryId, command.label);
+			return { kind: "reply" };
+		}
+
+		// =================================================================
+		// Session list
+		// =================================================================
+
+		case "get_sessions": {
+			const sessionManager = session.sessionManager;
+			const sessions = await listStoredSessions(
+				sessionManager.getCwd(),
+				sessionManager.getCustomSessionDir(),
+				command.scope ?? "current",
+			);
+			return reply("get_sessions", { sessions });
+		}
+
+		case "delete_session": {
+			return reply("delete_session", await deleteSessionFile(command.sessionPath));
+		}
+
+		case "rename_session": {
+			renameStoredSession(command.sessionPath, command.name);
+			return { kind: "reply" };
+		}
+
+		case "import_session": {
+			const result = await importStoredSession(
+				(inputPath, cwdOverride) => ctx.runtimeHost.importFromJsonl(inputPath, cwdOverride),
+				command.path,
+				command.cwdOverride,
+			);
+			return reply("import_session", result);
+		}
+
+		// =================================================================
+		// Settings
+		// =================================================================
+
+		case "get_settings": {
+			return reply("get_settings", buildSettingsView(session));
+		}
+
+		case "set_setting": {
+			return reply("set_setting", applySettingChange(session, command.change));
+		}
+
+		// =================================================================
+		// Themes
+		// =================================================================
+
+		case "get_themes": {
+			return reply("get_themes", buildThemeState(session));
+		}
+
+		case "set_theme": {
+			return reply("set_theme", applyThemeChange(session, command.theme));
+		}
+
+		// =================================================================
+		// Scoped models
+		// =================================================================
+
+		case "get_scoped_models": {
+			return reply("get_scoped_models", buildScopedModelsState(session));
+		}
+
+		case "set_scoped_models": {
+			return reply(
+				"set_scoped_models",
+				applyScopedModelsChange(session, command.enabledModelIds, command.persist ?? false),
+			);
+		}
+
+		// =================================================================
+		// Project trust
+		// =================================================================
+
+		case "get_trust": {
+			return reply("get_trust", buildTrustState(session, ctx.runtimeHost.services.agentDir));
+		}
+
+		case "set_trust": {
+			return reply("set_trust", applyTrustUpdates(session, ctx.runtimeHost.services.agentDir, command.updates));
+		}
+
+		// =================================================================
+		// Runtime
+		// =================================================================
+
+		case "reload": {
+			await session.reload();
 			return { kind: "reply" };
 		}
 

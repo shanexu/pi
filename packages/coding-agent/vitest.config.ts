@@ -31,7 +31,7 @@ export default mergeConfig(
 				{ find: /^@earendil-works\/pi-tui-client\/theme\/syntax-highlight$/, replacement: workspaceSourcePaths.tuiClientSyntaxHighlight },
 				{
 					find: /^@earendil-works\/pi-tui-client\/(.+)$/,
-					replacement: `${workspaceSourcePaths.tuiClientSrc}/$1`,
+					replacement: `${workspaceSourcePaths.tuiClientSrc}/$1.ts`,
 				},
 				{ find: /^@mariozechner\/pi-ai$/, replacement: workspaceSourcePaths.aiIndex },
 				{ find: /^@mariozechner\/pi-ai\/oauth$/, replacement: workspaceSourcePaths.aiOAuth },

@@ -11,9 +11,13 @@ export type {
 	CompactionSummaryMessage,
 	CustomMessage,
 } from "./messages.ts";
+export * from "./messages.ts";
+export * from "./model.ts";
 export * from "./records.ts";
 export * from "./results.ts";
 export * from "./session.ts";
+export * from "./settings.ts";
 export * from "./slash-command.ts";
 export * from "./snapshot.ts";
 export * from "./socket-path.ts";
+export * from "./trust.ts";

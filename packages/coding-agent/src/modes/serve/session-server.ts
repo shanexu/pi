@@ -233,6 +233,7 @@ export class SessionServer {
 		switch (outcome.kind) {
 			case "reply":
 				this.emit({ type: "response", id, command: command.type, success: true, data: outcome.data });
+				if (command.type === "reload" || command.type === "navigate_tree") this.refreshState();
 				return;
 			case "reply-later": {
 				const reply = await outcome.reply;
@@ -256,6 +257,12 @@ export class SessionServer {
 				});
 				return;
 		}
+	}
+
+	/** Sends the state a command changed beyond its own response to an attached client. */
+	private refreshState(): void {
+		if (!this.snapshotSent) return;
+		this.emit({ type: "state_snapshot", state: this.buildState() });
 	}
 
 	private commandContext(): CommandContext {

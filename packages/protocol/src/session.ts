@@ -165,6 +165,34 @@ export interface WireBashResult {
 	fullOutputError?: string;
 }
 
+/** One stored session the session selector lists. */
+export interface WireSessionInfo {
+	path: string;
+	id: string;
+	cwd: string;
+	name?: string;
+	parentSessionPath?: string;
+	created: string;
+	modified: string;
+	messageCount: number;
+	firstMessage: string;
+	allMessagesText: string;
+}
+
+/** The result of deleting a session file. */
+export interface WireDeleteSessionResult {
+	ok: boolean;
+	method: "trash" | "unlink";
+	error?: string;
+}
+
+/** The result of navigating the session tree: the text the user may edit and whether it was cancelled. */
+export interface WireTreeNavigationOutcome {
+	editorText?: string;
+	cancelled: boolean;
+	aborted?: boolean;
+}
+
 /** The live fields of a session that get_state reports. */
 export interface WireSessionRuntimeState {
 	model?: Model<Api>;

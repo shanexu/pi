@@ -3,26 +3,43 @@
  * response and the client that reads it refer to this map, so a response shape is declared once.
  */
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Api, Model } from "@earendil-works/pi-ai";
 import type { Command, CommandType } from "./commands.ts";
 import type { WireCompactionResult } from "./events.ts";
 import type { FooterState } from "./footer.ts";
+import type { WireModel } from "./model.ts";
 import type {
 	WireBashResult,
+	WireDeleteSessionResult,
 	WireSessionEntry,
+	WireSessionInfo,
 	WireSessionRuntimeState,
 	WireSessionStats,
 	WireSessionTreeNode,
+	WireTreeNavigationOutcome,
 } from "./session.ts";
+import type { WireSettings, WireThemeState } from "./settings.ts";
 import type { SlashCommand } from "./slash-command.ts";
+import type { WireTrustState } from "./trust.ts";
+
+export type { WireModel } from "./model.ts";
 
 /** How a prompt was dispatched: started a turn, queued behind one, or handled as a command. */
 export type PromptDisposition = "handled" | "queued" | "started";
 /** How input sent while a turn was streaming was handled. */
 export type QueuedInputDisposition = "handled" | "queued";
 
-/** A model as get_available_models and cycle_model return it. */
-export type WireModel = Model<Api>;
+/** One model in the session's scoped model list. */
+export interface WireScopedModel {
+	model: WireModel;
+	thinkingLevel?: ThinkingLevel;
+}
+
+/** What the scoped models selector shows and change_scoped_models updates. */
+export interface WireScopedModelsState {
+	availableModels: WireModel[];
+	enabledModelIds: string[] | null;
+	sessionScopedModels: WireScopedModel[];
+}
 
 /** One model a cycle_model step moved to. */
 export interface WireModelCycle {
@@ -143,8 +160,23 @@ export interface CommandResultMap {
 	get_fork_messages: { messages: WireForkMessage[] };
 	get_entries: WireEntriesPage;
 	get_tree: WireSessionTree;
+	navigate_tree: WireTreeNavigationOutcome;
+	set_label: undefined;
 	get_last_assistant_text: WireLastAssistantText;
 	set_session_name: undefined;
+	get_sessions: { sessions: WireSessionInfo[] };
+	delete_session: WireDeleteSessionResult;
+	rename_session: undefined;
+	import_session: WireSessionOutcome;
+	get_settings: WireSettings;
+	set_setting: WireSettings;
+	get_themes: WireThemeState;
+	set_theme: WireThemeState;
+	get_scoped_models: WireScopedModelsState;
+	set_scoped_models: WireScopedModelsState;
+	get_trust: WireTrustState;
+	set_trust: WireTrustState;
+	reload: undefined;
 	get_messages: WireMessages;
 	get_commands: WireCommands;
 }

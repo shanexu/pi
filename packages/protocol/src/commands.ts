@@ -4,6 +4,8 @@
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import type { SettingChange } from "./settings.ts";
+import type { WireTrustUpdate } from "./trust.ts";
 
 export type Command =
 	// Prompting
@@ -45,8 +47,29 @@ export type Command =
 	| { id?: string; type: "get_fork_messages" }
 	| { id?: string; type: "get_entries"; since?: string }
 	| { id?: string; type: "get_tree" }
+	| { id?: string; type: "navigate_tree"; entryId: string; summarize?: boolean; customInstructions?: string }
+	| { id?: string; type: "set_label"; entryId: string; label?: string }
 	| { id?: string; type: "get_last_assistant_text" }
 	| { id?: string; type: "set_session_name"; name: string }
+	// Session list
+	| { id?: string; type: "get_sessions"; scope?: "current" | "all" }
+	| { id?: string; type: "delete_session"; sessionPath: string }
+	| { id?: string; type: "rename_session"; sessionPath: string; name: string }
+	| { id?: string; type: "import_session"; path: string; cwdOverride?: string }
+	// Settings
+	| { id?: string; type: "get_settings" }
+	| { id?: string; type: "set_setting"; change: SettingChange }
+	// Themes
+	| { id?: string; type: "get_themes" }
+	| { id?: string; type: "set_theme"; theme: string }
+	// Scoped models
+	| { id?: string; type: "get_scoped_models" }
+	| { id?: string; type: "set_scoped_models"; enabledModelIds: string[] | null; persist?: boolean }
+	// Project trust
+	| { id?: string; type: "get_trust" }
+	| { id?: string; type: "set_trust"; updates: WireTrustUpdate[] }
+	// Runtime
+	| { id?: string; type: "reload" }
 	// Messages
 	| { id?: string; type: "get_messages" }
 	// Commands available for invocation via prompt
