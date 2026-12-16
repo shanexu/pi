@@ -87,6 +87,10 @@ async function runSlashCommand(name: string, args: string, host: CommandHost): P
 			}
 			case "import":
 				return await runImportCommand(args, host);
+			case "tree": {
+				const text = await host.selectTree();
+				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
+			}
 			case "quit":
 				host.detach();
 				return { kind: "detach" };

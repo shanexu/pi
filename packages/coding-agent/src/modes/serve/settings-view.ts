@@ -48,6 +48,7 @@ export function buildSettingsView(session: AgentSession): WireSettings {
 		collapseChangelog: settings.getCollapseChangelog(),
 		doubleEscapeAction: settings.getDoubleEscapeAction(),
 		treeFilterMode: settings.getTreeFilterMode(),
+		branchSummarySkipPrompt: settings.getBranchSummarySkipPrompt(),
 		showHardwareCursor: settings.getShowHardwareCursor(),
 		editorPaddingX: settings.getEditorPaddingX(),
 		outputPad: settings.getOutputPad(),

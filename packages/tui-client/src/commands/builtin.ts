@@ -30,7 +30,7 @@ export const CLIENT_SLASH_COMMANDS: ReadonlyArray<ClientSlashCommand> = [
 	{ name: "copy", description: "Copy last agent message to clipboard", supported: true },
 	{ name: "quit", description: "Detach from the session", supported: true },
 	{ name: "settings", description: "Open settings menu", supported: false },
-	{ name: "tree", description: "Navigate session tree (switch branches)", supported: false },
+	{ name: "tree", description: "Navigate session tree (switch branches)", supported: true },
 	{ name: "scoped-models", description: "Enable/disable models for Ctrl+P cycling", supported: true },
 	{ name: "import", description: "Import a JSONL session", supported: true },
 	{ name: "share", description: "Share session", supported: false },

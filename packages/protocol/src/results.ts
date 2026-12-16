@@ -134,6 +134,7 @@ export interface CommandResultMap {
 	steer: WireQueuedInputOutcome;
 	follow_up: WireQueuedInputOutcome;
 	abort: undefined;
+	abort_branch_summary: undefined;
 	clear_queue: WireQueueSnapshot;
 	new_session: WireSessionOutcome;
 	get_state: WireSessionRuntimeState;

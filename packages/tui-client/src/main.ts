@@ -58,6 +58,7 @@ import {
 	theme,
 } from "./theme/theme.ts";
 import { TranscriptView } from "./transcript.ts";
+import { openTreeSelector } from "./tree-selectors.ts";
 
 /** Everything a launcher tells the client before it dials. */
 export interface RunAttachedClientOptions {
@@ -148,6 +149,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		"app.session.new": () => void runClientCommand("/new"),
 		"app.session.fork": () => void runClientCommand("/fork"),
 		"app.session.resume": () => void runClientCommand("/resume"),
+		"app.session.tree": () => void runClientCommand("/tree"),
 		"app.editor.external": () => void openExternalEditor(),
 		"app.suspend": () => suspendClient(),
 	};
@@ -258,6 +260,26 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		selectTheme: () => openThemeSelector(tui, selectorContext),
 		selectSession: () => openSessionSelector(tui, selectorContext),
 		selectFork: () => openForkSelector(tui, { call, setEditorText: (text) => editor.setText(text) }),
+		selectTree: (initialSelectedId) =>
+			openTreeSelector(
+				tui,
+				{
+					...selectorContext,
+					copyText: host.copyText,
+					getEditorText: () => editor.getExpandedText(),
+					setEditorText: (text) => {
+						editor.setText(text);
+						tui.requestRender();
+					},
+					setBranchSummaryIndicator: (active) => syncIndicator(active ? { kind: "branch_summary" } : undefined),
+					setEscapeHandler: (handler) => {
+						const previous = editor.onEscape;
+						editor.onEscape = handler ?? (() => {});
+						return previous;
+					},
+				},
+				initialSelectedId,
+			),
 		detach: () => {
 			client.close();
 			finish?.();

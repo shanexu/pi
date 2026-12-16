@@ -64,6 +64,7 @@ export interface WireSettings {
 	collapseChangelog: boolean;
 	doubleEscapeAction: WireDoubleEscapeAction;
 	treeFilterMode: WireTreeFilterMode;
+	branchSummarySkipPrompt: boolean;
 	showHardwareCursor: boolean;
 	editorPaddingX: number;
 	outputPad: 0 | 1;

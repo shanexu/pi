@@ -7,6 +7,7 @@ import {
 	type Component,
 	Container,
 	Editor,
+	getKeybindings,
 	Input,
 	type SelectItem,
 	SelectList,
@@ -35,6 +36,20 @@ export function confirmDialog(tui: TUI, title: string, message: string): Promise
 			finish(response);
 		}),
 	).then(() => answer);
+}
+
+/** Shows a single-choice dialog and resolves with the chosen option, or undefined when cancelled. */
+export function selectDialog(tui: TUI, title: string, options: string[]): Promise<string | undefined> {
+	return dialog(tui, title, undefined, (finish) => selectBody(options, finish)).then((response) =>
+		"value" in response ? response.value : undefined,
+	);
+}
+
+/** Shows a multi-line editor dialog and resolves with the entered text, or undefined when cancelled. */
+export function editorDialog(tui: TUI, title: string, prefill?: string): Promise<string | undefined> {
+	return dialog(tui, title, undefined, (finish) => editorBody(tui, prefill, finish)).then((response) =>
+		"value" in response ? response.value : undefined,
+	);
 }
 
 const DIALOG_WIDTH = 64;
@@ -212,7 +227,37 @@ function editorBody(
 	const editor = new Editor(tui, getEditorTheme());
 	if (prefill !== undefined) editor.setText(prefill);
 	editor.onSubmit = (value: string) => finish({ value });
-	return { body: editor, input: editor };
+	return {
+		body: editor,
+		input: new CancelableInput(editor, () => finish({ cancelled: true })),
+	};
+}
+
+/** Forwards keys to an editor widget and turns the cancel key into a cancelled response. */
+class CancelableInput implements Component {
+	private readonly input: Component;
+	private readonly onCancel: () => void;
+
+	constructor(input: Component, onCancel: () => void) {
+		this.input = input;
+		this.onCancel = onCancel;
+	}
+
+	invalidate(): void {
+		this.input.invalidate?.();
+	}
+
+	render(width: number): string[] {
+		return [...this.input.render(width)];
+	}
+
+	handleInput(data: string): void {
+		if (getKeybindings().matches(data, "tui.select.cancel")) {
+			this.onCancel();
+			return;
+		}
+		this.input.handleInput?.(data);
+	}
 }
 
 /** The list colors from the client theme. */

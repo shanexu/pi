@@ -26,6 +26,7 @@ export * from "./theme-selector.ts";
 export * from "./themed-text.ts";
 export * from "./thinking-selector.ts";
 export * from "./tool-execution.ts";
+export * from "./tree-selector.ts";
 export * from "./user-message.ts";
 export * from "./user-message-selector.ts";
 export * from "./visual-truncate.ts";

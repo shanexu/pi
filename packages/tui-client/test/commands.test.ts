@@ -74,6 +74,10 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 			host.opened.push("fork");
 			return "Forked to new session";
 		},
+		selectTree: async () => {
+			host.opened.push("tree");
+			return undefined;
+		},
 		detach: () => {
 			host.detached = true;
 		},
@@ -320,6 +324,13 @@ describe("executeCommand", () => {
 		expect(explicit.kind).toBe("handled");
 	});
 
+	it("opens the session tree on /tree", async () => {
+		const host = fakeHost();
+		const outcome = await executeCommand(parseCommandInput("/tree"), host);
+		expect(host.opened).toEqual(["tree"]);
+		expect(outcome).toEqual({ kind: "handled" });
+	});
+
 	it("detaches on /quit", async () => {
 		const host = fakeHost();
 		await expect(executeCommand(parseCommandInput("/quit"), host)).resolves.toEqual({ kind: "detach" });
@@ -352,6 +363,7 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 				"status",
 				"theme",
 				"thinking",
+				"tree",
 			].sort(),
 		);
 	});

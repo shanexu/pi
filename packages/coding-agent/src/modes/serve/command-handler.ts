@@ -119,6 +119,11 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 			return { kind: "reply" };
 		}
 
+		case "abort_branch_summary": {
+			session.abortBranchSummary();
+			return { kind: "reply" };
+		}
+
 		case "clear_queue": {
 			return reply("clear_queue", session.clearQueue());
 		}
