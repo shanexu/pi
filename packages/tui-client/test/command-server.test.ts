@@ -132,6 +132,8 @@ function clientHost(client: AttachClient, sessionCommands: string[] = []): Comma
 		selectThinkingLevel: async () => undefined,
 		selectScopedModels: async () => undefined,
 		selectTheme: async () => undefined,
+		selectSession: async () => undefined,
+		selectFork: async () => undefined,
 		detach: () => client.close(),
 	};
 }

@@ -124,6 +124,7 @@ import {
 	type MissingSessionCwdChoice,
 	MissingSessionCwdError,
 } from "../../core/session-cwd.ts";
+import { deleteSessionFile } from "../../core/session-files.ts";
 import {
 	type SessionEntry,
 	SessionManager,
@@ -6049,6 +6050,7 @@ export class InteractiveMode {
 						const mgr = SessionManager.open(sessionFilePath);
 						mgr.appendSessionInfo(next);
 					},
+					deleteSession: deleteSessionFile,
 					showRenameHint: true,
 					keybindings: this.keybindings,
 				},

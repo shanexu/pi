@@ -46,6 +46,7 @@ import {
 	openThinkingSelector,
 	type SelectorContext,
 } from "./selectors.ts";
+import { openForkSelector, openSessionSelector } from "./session-selectors.ts";
 import type { RenderIndicator } from "./state.ts";
 import {
 	getTerminalTheme,
@@ -145,6 +146,8 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		"app.message.dequeue": () => void dequeue(),
 		"app.message.copy": () => void runClientCommand("/copy"),
 		"app.session.new": () => void runClientCommand("/new"),
+		"app.session.fork": () => void runClientCommand("/fork"),
+		"app.session.resume": () => void runClientCommand("/resume"),
 		"app.editor.external": () => void openExternalEditor(),
 		"app.suspend": () => suspendClient(),
 	};
@@ -253,6 +256,8 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		selectThinkingLevel: () => openThinkingSelector(tui, selectorContext),
 		selectScopedModels: () => openScopedModelsSelector(tui, selectorContext),
 		selectTheme: () => openThemeSelector(tui, selectorContext),
+		selectSession: () => openSessionSelector(tui, selectorContext),
+		selectFork: () => openForkSelector(tui, { call, setEditorText: (text) => editor.setText(text) }),
 		detach: () => {
 			client.close();
 			finish?.();

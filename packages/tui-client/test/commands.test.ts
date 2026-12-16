@@ -66,6 +66,14 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 			host.opened.push("theme");
 			return undefined;
 		},
+		selectSession: async () => {
+			host.opened.push("session");
+			return "Resumed session";
+		},
+		selectFork: async () => {
+			host.opened.push("fork");
+			return "Forked to new session";
+		},
 		detach: () => {
 			host.detached = true;
 		},
@@ -244,6 +252,19 @@ describe("executeCommand", () => {
 		expect(host.opened).toEqual(["scoped-models", "theme"]);
 	});
 
+	it("opens the session and fork selectors and returns their status lines", async () => {
+		const host = fakeHost();
+		await expect(executeCommand(parseCommandInput("/resume"), host)).resolves.toEqual({
+			kind: "handled",
+			text: "Resumed session",
+		});
+		await expect(executeCommand(parseCommandInput("/fork"), host)).resolves.toEqual({
+			kind: "handled",
+			text: "Forked to new session",
+		});
+		expect(host.opened).toEqual(["session", "fork"]);
+	});
+
 	it("reports session status from the session statistics", async () => {
 		const host = fakeHost({
 			get_session_stats: {
@@ -316,6 +337,7 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 				"compact",
 				"copy",
 				"export",
+				"fork",
 				"help",
 				"hotkeys",
 				"import",
@@ -324,6 +346,7 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 				"new",
 				"quit",
 				"reload",
+				"resume",
 				"scoped-models",
 				"session",
 				"status",

@@ -23,6 +23,10 @@ export interface CommandHost {
 	selectScopedModels(): Promise<string | undefined>;
 	/** Opens the theme selector and resolves with a status line to show, if any. */
 	selectTheme(): Promise<string | undefined>;
+	/** Opens the resume-session selector and resolves with a status line to show, if any. */
+	selectSession(): Promise<string | undefined>;
+	/** Opens the fork-from-message selector and resolves with a status line to show, if any. */
+	selectFork(): Promise<string | undefined>;
 	/** Ends this attach; the session server keeps running. */
 	detach(): void;
 }

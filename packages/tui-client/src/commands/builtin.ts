@@ -37,11 +37,11 @@ export const CLIENT_SLASH_COMMANDS: ReadonlyArray<ClientSlashCommand> = [
 	{ name: "bug", description: "Report a bug", argumentHint: "<description>", supported: false },
 	{ name: "changelog", description: "Show changelog entries", supported: true },
 	{ name: "hotkeys", description: "Show all keyboard shortcuts", supported: true },
-	{ name: "fork", description: "Create a new fork from a previous user message", supported: false },
+	{ name: "fork", description: "Create a new fork from a previous user message", supported: true },
 	{ name: "clone", description: "Duplicate the current session at the current position", supported: true },
 	{ name: "trust", description: "Save project trust decision", supported: false },
 	{ name: "login", description: "Configure provider authentication", argumentHint: "<provider>", supported: false },
 	{ name: "logout", description: "Remove provider authentication", supported: false },
-	{ name: "resume", description: "Resume another session", supported: false },
+	{ name: "resume", description: "Resume another session", supported: true },
 	{ name: "reload", description: "Reload keybindings, extensions, skills and themes", supported: true },
 ];

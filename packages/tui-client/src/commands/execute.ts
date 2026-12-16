@@ -77,6 +77,14 @@ async function runSlashCommand(name: string, args: string, host: CommandHost): P
 				return { kind: "handled", text: hotkeysText() };
 			case "clone":
 				return await runCloneCommand(host);
+			case "fork": {
+				const text = await host.selectFork();
+				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
+			}
+			case "resume": {
+				const text = await host.selectSession();
+				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
+			}
 			case "import":
 				return await runImportCommand(args, host);
 			case "quit":

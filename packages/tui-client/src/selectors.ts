@@ -11,7 +11,7 @@ import { ThemeSelectorComponent } from "./components/theme-selector.ts";
 import { ThinkingSelectorComponent } from "./components/thinking-selector.ts";
 import { getTerminalTheme, resolveThemeSetting, SYSTEM_THEME_NAME, setTheme } from "./theme/theme.ts";
 
-const SELECTOR_OVERLAY = { anchor: "center", width: "90%", maxHeight: "80%" } as const;
+export const SELECTOR_OVERLAY = { anchor: "center", width: "90%", maxHeight: "80%" } as const;
 
 /** How the selector overlays report side effects such as saving the scoped model selection. */
 export interface SelectorContext {
