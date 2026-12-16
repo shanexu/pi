@@ -26,6 +26,17 @@ export interface ExtensionUISlots {
 	setEditorText: (text: string) => void;
 }
 
+/** Asks a yes/no question using the same overlay as extension confirms. */
+export function confirmDialog(tui: TUI, title: string, message: string): Promise<boolean> {
+	let answer = false;
+	return dialog(tui, title, undefined, (finish) =>
+		confirmBody(message, (response) => {
+			answer = "confirmed" in response && response.confirmed;
+			finish(response);
+		}),
+	).then(() => answer);
+}
+
 const DIALOG_WIDTH = 64;
 const DIALOG_MAX_HEIGHT = 18;
 

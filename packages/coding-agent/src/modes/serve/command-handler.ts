@@ -11,6 +11,7 @@ import type {
 	CommandType,
 	SlashCommand,
 } from "@earendil-works/pi-protocol";
+import { getChangelogPath } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { prefixAutocompleteDescription } from "../../core/autocomplete-description.ts";
 import {
@@ -19,6 +20,7 @@ import {
 	listStoredSessions,
 	renameStoredSession,
 } from "../../core/session-files.ts";
+import { normalizeChangelogLinks, parseChangelog } from "../../utils/changelog.ts";
 import { buildFooterState } from "./footer.ts";
 import {
 	applyScopedModelsChange,
@@ -443,6 +445,19 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		case "reload": {
 			await session.reload();
 			return { kind: "reply" };
+		}
+
+		case "get_changelog": {
+			const entries = parseChangelog(getChangelogPath());
+			const markdown =
+				entries.length > 0
+					? entries
+							.slice()
+							.reverse()
+							.map((entry) => normalizeChangelogLinks(entry.content, entry))
+							.join("\n\n")
+					: "No changelog entries found.";
+			return reply("get_changelog", { markdown });
 		}
 
 		// =================================================================

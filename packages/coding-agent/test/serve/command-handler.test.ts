@@ -138,6 +138,16 @@ describe("dispatchCommand", () => {
 		});
 	});
 
+	it("answers get_changelog with the changelog markdown", async () => {
+		harness = await createHarness();
+
+		const outcome = await dispatchCommand(context(harness), { id: "changelog", type: "get_changelog" });
+
+		expect(outcome.kind).toBe("reply");
+		if (outcome.kind !== "reply") return;
+		expect((outcome.data as { markdown: string }).markdown).toContain("#");
+	});
+
 	it("answers a rejected command with an error", async () => {
 		harness = await createHarness();
 

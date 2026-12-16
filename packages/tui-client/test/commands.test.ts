@@ -11,6 +11,8 @@ interface FakeHost extends CommandHost {
 	sent: Command[];
 	copied: string[];
 	detached: boolean;
+	confirmed: boolean;
+	confirmCalls: Array<{ title: string; message: string }>;
 }
 
 /** A host that records what the command layer asked for and answers from `data`. */
@@ -22,6 +24,8 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 		sent,
 		copied: [],
 		detached: false,
+		confirmed: true,
+		confirmCalls: [],
 		call: async <K extends CommandType>(command: CommandFor<K>) => {
 			calls.push(command);
 			if (data[command.type] === "fail") {
@@ -37,6 +41,10 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 		copyText: async (text) => {
 			host.copied.push(text);
 			return true;
+		},
+		confirm: async (title, message) => {
+			host.confirmCalls.push({ title, message });
+			return host.confirmed;
 		},
 		detach: () => {
 			host.detached = true;
@@ -166,6 +174,45 @@ describe("executeCommand", () => {
 		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Error: the session said no");
 	});
 
+	it("reloads through the session", async () => {
+		const host = fakeHost({ reload: undefined });
+		const outcome = await executeCommand(parseCommandInput("/reload"), host);
+		expect(host.calls.at(-1)).toEqual({ type: "reload" });
+		expect(outcome.kind === "handled" ? outcome.text : "").toContain("Reloaded keybindings");
+	});
+
+	it("prints the changelog any entry", async () => {
+		const host = fakeHost({ get_changelog: { markdown: "## 0.1.0\n- first" } });
+		const outcome = await executeCommand(parseCommandInput("/changelog"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("## 0.1.0\n- first");
+	});
+
+	it("lists keyboard shortcuts", async () => {
+		const outcome = await executeCommand(parseCommandInput("/hotkeys"), fakeHost());
+		expect(outcome.kind === "handled" ? outcome.text : "").toContain("Keyboard Shortcuts");
+	});
+
+	it("clones the current position", async () => {
+		const host = fakeHost({ clone: { cancelled: false } });
+		const outcome = await executeCommand(parseCommandInput("/clone"), host);
+		expect(host.calls.at(-1)).toEqual({ type: "clone" });
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Cloned to new session");
+	});
+
+	it("asks before importing a session and honors the answer", async () => {
+		const host = fakeHost({ import_session: { cancelled: false } });
+		host.confirmed = false;
+		let outcome = await executeCommand(parseCommandInput("/import /tmp/a.jsonl"), host);
+		expect(host.confirmCalls).toHaveLength(1);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Import cancelled");
+		expect(host.calls).toHaveLength(0);
+
+		host.confirmed = true;
+		outcome = await executeCommand(parseCommandInput("/import /tmp/a.jsonl"), host);
+		expect(host.calls.at(-1)).toEqual({ type: "import_session", path: "/tmp/a.jsonl" });
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Session imported from: /tmp/a.jsonl");
+	});
+
 	it("detaches on /quit", async () => {
 		const host = fakeHost();
 		await expect(executeCommand(parseCommandInput("/quit"), host)).resolves.toEqual({ kind: "detach" });
@@ -177,7 +224,24 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 	it("marks every command that dispatch handles as supported", () => {
 		const supported = new Set(CLIENT_SLASH_COMMANDS.filter((command) => command.supported).map((c) => c.name));
 		expect([...supported].sort()).toEqual(
-			["compact", "copy", "export", "help", "model", "name", "new", "quit", "session", "status", "thinking"].sort(),
+			[
+				"changelog",
+				"clone",
+				"compact",
+				"copy",
+				"export",
+				"help",
+				"hotkeys",
+				"import",
+				"model",
+				"name",
+				"new",
+				"quit",
+				"reload",
+				"session",
+				"status",
+				"thinking",
+			].sort(),
 		);
 	});
 });

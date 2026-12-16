@@ -34,7 +34,7 @@ import {
 	WorkingStatusIndicator,
 } from "./components/status-indicator.ts";
 import { ClientEditor } from "./editor.ts";
-import { handleExtensionUIRequest } from "./extension-ui.ts";
+import { confirmDialog, handleExtensionUIRequest } from "./extension-ui.ts";
 import { editInExternalEditor } from "./external-editor.ts";
 import type { AppKeybinding } from "./keybindings.ts";
 import { KeybindingsManager } from "./keybindings-manager.ts";
@@ -230,6 +230,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				return false;
 			}
 		},
+		confirm: (title, message) => confirmDialog(tui, title, message),
 		detach: () => {
 			client.close();
 			finish?.();

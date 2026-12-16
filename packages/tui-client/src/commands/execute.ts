@@ -4,6 +4,7 @@
  */
 import { CLIENT_SLASH_COMMANDS } from "./builtin.ts";
 import type { CommandHost } from "./host.ts";
+import { hotkeysText } from "./hotkeys.ts";
 import type { ParsedInput } from "./parse.ts";
 
 export type CommandOutcome = { kind: "handled"; text?: string } | { kind: "prompt"; text: string } | { kind: "detach" };
@@ -57,6 +58,16 @@ async function runSlashCommand(name: string, args: string, host: CommandHost): P
 				return await runExportCommand(args, host);
 			case "copy":
 				return await runCopyCommand(host);
+			case "reload":
+				return await runReloadCommand(host);
+			case "changelog":
+				return await runChangelogCommand(host);
+			case "hotkeys":
+				return { kind: "handled", text: hotkeysText() };
+			case "clone":
+				return await runCloneCommand(host);
+			case "import":
+				return await runImportCommand(args, host);
 			case "quit":
 				host.detach();
 				return { kind: "detach" };
@@ -182,4 +193,39 @@ async function runCopyCommand(host: CommandHost): Promise<CommandOutcome> {
 	}
 	const copied = await host.copyText(text);
 	return { kind: "handled", text: copied ? "Copied." : "Error: no clipboard available." };
+}
+
+async function runReloadCommand(host: CommandHost): Promise<CommandOutcome> {
+	await host.call({ type: "reload" });
+	return { kind: "handled", text: "Reloaded keybindings, extensions, skills, prompts, themes, and context files" };
+}
+
+async function runChangelogCommand(host: CommandHost): Promise<CommandOutcome> {
+	const { markdown } = await host.call({ type: "get_changelog" });
+	return { kind: "handled", text: markdown };
+}
+
+async function runCloneCommand(host: CommandHost): Promise<CommandOutcome> {
+	try {
+		const result = await host.call({ type: "clone" });
+		return result.cancelled ? { kind: "handled" } : { kind: "handled", text: "Cloned to new session" };
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (message.includes("no current entry")) return { kind: "handled", text: "Nothing to clone yet" };
+		throw error;
+	}
+}
+
+async function runImportCommand(args: string, host: CommandHost): Promise<CommandOutcome> {
+	if (args.length === 0) {
+		return { kind: "handled", text: "Usage: /import <path.jsonl>" };
+	}
+	const confirmed = await host.confirm("Import session", `Replace current session with ${args}?`);
+	if (!confirmed) {
+		return { kind: "handled", text: "Import cancelled" };
+	}
+	const result = await host.call({ type: "import_session", path: args });
+	return result.cancelled
+		? { kind: "handled", text: "Import cancelled" }
+		: { kind: "handled", text: `Session imported from: ${args}` };
 }

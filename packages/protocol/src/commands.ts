@@ -70,6 +70,7 @@ export type Command =
 	| { id?: string; type: "set_trust"; updates: WireTrustUpdate[] }
 	// Runtime
 	| { id?: string; type: "reload" }
+	| { id?: string; type: "get_changelog" }
 	// Messages
 	| { id?: string; type: "get_messages" }
 	// Commands available for invocation via prompt

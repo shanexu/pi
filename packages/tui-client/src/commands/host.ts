@@ -13,6 +13,8 @@ export interface CommandHost {
 	sessionCommands(): ReadonlySet<string>;
 	/** Copies text to the terminal clipboard; false when no clipboard was reachable. */
 	copyText(text: string): Promise<boolean>;
+	/** Asks the user a yes/no question through the client's dialog layer. */
+	confirm(title: string, message: string): Promise<boolean>;
 	/** Ends this attach; the session server keeps running. */
 	detach(): void;
 }

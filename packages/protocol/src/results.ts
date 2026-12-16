@@ -177,6 +177,7 @@ export interface CommandResultMap {
 	get_trust: WireTrustState;
 	set_trust: WireTrustState;
 	reload: undefined;
+	get_changelog: { markdown: string };
 	get_messages: WireMessages;
 	get_commands: WireCommands;
 }
