@@ -366,7 +366,9 @@ export class TranscriptView {
 				imageWidthCells: this.imageWidthCells,
 				outputPad: this.outputPad,
 			},
-			withBuiltInRenderers(toolName, undefined),
+			// The interactive mode renders a tool without a renderer through the same fallback inside the Box shell,
+			// which collapses its arguments to one line; an undefined definition would draw a JSON block instead.
+			withBuiltInRenderers(toolName, {}),
 			this.ui,
 			this.cwd,
 		);
