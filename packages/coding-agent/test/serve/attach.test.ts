@@ -255,6 +255,51 @@ describe("attach client over a socket", () => {
 		await expect(exiting).resolves.toBe(0);
 	});
 
+	it("resets the transcript and extension UI after /new switches the session", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-attach-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const socketPath = join(dir, "session.sock");
+		const { runtime, ui } = switchableRuntime();
+		const server = new SessionServer({
+			runtimeHost: runtime,
+			server: { name: "pi", version: "test" },
+			blobs: new BlobStore(join(dir, "blobs")),
+		});
+		const socketServer = await startSocketServer({
+			socketPath,
+			onConnection: (connection) => {
+				server.attach(connection);
+				return (line) => server.receive(line);
+			},
+		});
+		cleanups.push(() => socketServer.close());
+		cleanups.push(() => server.dispose());
+
+		const terminal = new VirtualTerminal(100, 40);
+		const abort = new AbortController();
+		const exiting = runAttachedClient({
+			socketPath,
+			cwd: "/tmp",
+			tuiMode: "regular",
+			logDirectory: dir,
+			terminal,
+			signal: abort.signal,
+			client: { name: "attach-test", version: "0" },
+		});
+		await waitFor(() => terminal.getViewport().join("\n").includes("before switch"));
+		await waitFor(() => ui() !== undefined);
+		ui()?.setStatus("stale-key", "stale status");
+		await waitFor(() => terminal.getViewport().join("\n").includes("stale status"));
+		terminal.sendInput("/new");
+		terminal.sendInput("\r");
+		await waitFor(() => terminal.getViewport().join("\n").includes("New session started."));
+		const viewport = terminal.getViewport().join("\n");
+		expect(viewport).not.toContain("before switch");
+		expect(viewport).not.toContain("stale status");
+		abort.abort();
+		await expect(exiting).resolves.toBe(0);
+	});
+
 	it("answers an extension dialog on the attached terminal", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "pi-attach-"));
 		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -295,6 +340,69 @@ describe("attach client over a socket", () => {
 		await expect(exiting).resolves.toBe(0);
 	});
 });
+
+/** A runtime that swaps to an empty second session on newSession and fires the server's rebind hook. */
+function switchableRuntime(): {
+	runtime: AgentSessionRuntime;
+	ui: () => ExtensionUIContext | undefined;
+} {
+	const entries = [
+		{
+			id: "e1",
+			parentId: null,
+			timestamp: "2026-12-16T00:00:00.000Z",
+			type: "message",
+			message: { role: "user", content: "before switch", timestamp: 1 } as AgentMessage,
+		},
+	];
+	let currentUi: ExtensionUIContext | undefined;
+	const makeSession = (sessionId: string, sessionEntries: unknown[]) => ({
+		sessionId,
+		sessionFile: `/tmp/${sessionId}.jsonl`,
+		sessionName: undefined,
+		model: { provider: "test", id: "test-model" },
+		thinkingLevel: "off",
+		isStreaming: false,
+		state: { model: { provider: "test", id: "test-model", reasoning: false } },
+		autoCompactionEnabled: false,
+		routedModel: undefined,
+		modelRuntime: { isUsingSubscription: () => false, getAvailableSnapshot: () => [{ provider: "test" }] },
+		getContextUsage: () => undefined,
+		getSteeringMessages: () => [],
+		getFollowUpMessages: () => [],
+		getLastAssistantText: () => "the answer",
+		subscribe: () => () => {},
+		bindExtensions: async (options: { uiContext?: ExtensionUIContext }) => {
+			currentUi = options.uiContext;
+		},
+		sessionManager: {
+			getEntries: () => sessionEntries,
+			getCwd: () => "/tmp",
+			getSessionName: () => undefined,
+		},
+	});
+	let session = makeSession("session-1", entries);
+	let rebind: ((session: unknown) => Promise<void>) | undefined;
+	return {
+		runtime: {
+			get session() {
+				return session;
+			},
+			setRebindSession: (callback: (session: unknown) => Promise<void>) => {
+				rebind = callback;
+			},
+			newSession: async () => {
+				session = makeSession("session-2", []);
+				await rebind?.(session);
+				return { cancelled: false };
+			},
+			fork: async () => ({ cancelled: false }),
+			switchSession: async () => ({ cancelled: false }),
+			takeUnreportedDiagnostics: () => [],
+		} as unknown as AgentSessionRuntime,
+		ui: () => currentUi,
+	};
+}
 
 /** Polls until the condition holds; the socket path is asynchronous on both ends. */
 async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {

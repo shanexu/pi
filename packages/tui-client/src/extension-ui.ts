@@ -40,10 +40,18 @@ export function confirmDialog(tui: TUI, title: string, message: string): Promise
 const DIALOG_WIDTH = 64;
 const DIALOG_MAX_HEIGHT = 18;
 
+/** Dialogs currently open on a TUI, so a session switch can dismiss them. */
+const dialogs = new WeakMap<TUI, Set<() => void>>();
+
 /**
  * Answers one request. A dialog resolves with the user's answer or `cancelled`; a slot request updates the
  * layout and resolves with nothing, because the server does not wait for an answer to those.
  */
+/** Dismisses dialogs left open by the previous session; the server no longer waits for their answers. */
+export function closeExtensionUIDialogs(tui: TUI): void {
+	for (const cancel of [...(dialogs.get(tui) ?? [])]) cancel();
+}
+
 export function handleExtensionUIRequest(
 	tui: TUI,
 	request: ExtensionUIRequest,
@@ -88,12 +96,18 @@ function dialog(
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let hide = (): void => {};
 
-		const finish = (response: ExtensionUIResponse) => {
+		const cancel = (): void => {
 			if (finished) return;
 			finished = true;
 			if (timer !== undefined) clearTimeout(timer);
 			hide();
 			tui.requestRender();
+			leave(tui, cancel);
+		};
+
+		const finish = (response: ExtensionUIResponse) => {
+			if (finished) return;
+			cancel();
 			resolve(response);
 		};
 
@@ -106,10 +120,23 @@ function dialog(
 		);
 
 		hide = tui.showOverlay(frame, { anchor: "center", width: DIALOG_WIDTH, maxHeight: DIALOG_MAX_HEIGHT }).hide;
+		let open = dialogs.get(tui);
+		if (open === undefined) {
+			open = new Set();
+			dialogs.set(tui, open);
+		}
+		open.add(cancel);
 		if (timeout !== undefined) {
 			timer = setTimeout(() => finish({ cancelled: true }), timeout);
 		}
 	});
+}
+
+function leave(tui: TUI, cancel: () => void): void {
+	const open = dialogs.get(tui);
+	if (open === undefined) return;
+	open.delete(cancel);
+	if (open.size === 0) dialogs.delete(tui);
 }
 
 /** The parts of a dialog: what it draws and what receives the keys the user presses. */

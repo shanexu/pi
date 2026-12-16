@@ -34,7 +34,7 @@ import {
 	WorkingStatusIndicator,
 } from "./components/status-indicator.ts";
 import { ClientEditor } from "./editor.ts";
-import { confirmDialog, handleExtensionUIRequest } from "./extension-ui.ts";
+import { closeExtensionUIDialogs, confirmDialog, handleExtensionUIRequest } from "./extension-ui.ts";
 import { editInExternalEditor } from "./external-editor.ts";
 import type { AppKeybinding } from "./keybindings.ts";
 import { KeybindingsManager } from "./keybindings-manager.ts";
@@ -468,6 +468,16 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		}
 	}
 
+	/** Clears the parts of the layout that belong to the session the client switched away from. */
+	function resetSessionUI(): void {
+		closeExtensionUIDialogs(tui);
+		extensionStatus.clear();
+		statusRows.clear();
+		widgetsAbove.clear();
+		widgetsBelow.clear();
+		widgetRows.clear();
+	}
+
 	/** Reads the session's own commands and gives the editor completion for them and the built-ins. */
 	async function primeCompletion(): Promise<void> {
 		let commands: SlashCommand[] = [];
@@ -476,6 +486,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		} catch {
 			// A session that cannot list commands still completes the client's built-ins.
 		}
+		sessionCommands.clear();
 		for (const command of commands) {
 			sessionCommands.add(command.name);
 		}
@@ -526,6 +537,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		tui.terminal.setTitle(title);
 	};
 	let historyEpoch = -1;
+	let completionPrimed = false;
 	const blobs = new BlobReader();
 	const view = new TranscriptView({
 		container: transcript,
@@ -536,11 +548,13 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	client.onState((next) => {
 		if (next.snapshotEpoch !== historyEpoch) {
 			historyEpoch = next.snapshotEpoch;
+			resetSessionUI();
 			for (const message of next.messages) {
 				if (message.role !== "user") continue;
 				const text = userHistoryText(message.content);
 				if (text.length > 0) editor.addToHistory(text);
 			}
+			if (completionPrimed) void primeCompletion();
 		}
 		view.update(next);
 		updateTitle(next.session.session);
@@ -613,6 +627,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	}
 	tui.start();
 	await primeCompletion();
+	completionPrimed = true;
 	scheduleFooterRefresh();
 	await ended;
 	tui.stop();

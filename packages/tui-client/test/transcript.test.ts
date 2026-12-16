@@ -323,6 +323,47 @@ describe("TranscriptView", () => {
 });
 
 describe("TranscriptView expansion", () => {
+	it("clears the previous transcript when a new snapshot epoch arrives", () => {
+		const { view, rendered } = newView();
+		const oldEntries: SessionState["entries"] = [
+			{
+				id: "e1",
+				parentId: null,
+				timestamp: "2026-12-16T00:00:00.000Z",
+				type: "message",
+				message: user("old session prompt"),
+			},
+		];
+		const oldState = snapshot(oldEntries);
+		const initial = applyServerRecord(stateFromSnapshot(oldState), {
+			type: "state_snapshot",
+			seq: 1,
+			state: oldState,
+		});
+		view.update(initial);
+		expect(rendered()).toContain("old session prompt");
+
+		const newEntries: SessionState["entries"] = [
+			{
+				id: "e2",
+				parentId: null,
+				timestamp: "2026-12-16T00:00:01.000Z",
+				type: "message",
+				message: user("fresh session prompt"),
+			},
+		];
+		const newState = snapshot(newEntries);
+		view.update(
+			applyServerRecord(initial, {
+				type: "state_snapshot",
+				seq: 2,
+				state: newState,
+			}),
+		);
+		expect(rendered()).not.toContain("old session prompt");
+		expect(rendered()).toContain("fresh session prompt");
+	});
+
 	it("toggles thinking blocks and tool output across the transcript", () => {
 		const { view, rendered } = newView();
 		const thinking: AssistantMessage["content"] = [

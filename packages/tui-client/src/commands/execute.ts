@@ -45,9 +45,10 @@ async function runSlashCommand(name: string, args: string, host: CommandHost): P
 				return await runThinkingCommand(args, host);
 			case "compact":
 				return await runCompactCommand(args, host);
-			case "new":
-				await host.call({ type: "new_session" });
-				return { kind: "handled", text: "Started a new session." };
+			case "new": {
+				const result = await host.call({ type: "new_session" });
+				return result.cancelled ? { kind: "handled" } : { kind: "handled", text: "New session started." };
+			}
 			case "name":
 				return await runNameCommand(args, host);
 			case "session":

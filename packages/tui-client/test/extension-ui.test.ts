@@ -5,7 +5,7 @@
 import { TuiMainScreen } from "@earendil-works/pi-tui";
 import { beforeEach, describe, expect, it } from "vitest";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal.ts";
-import { type ExtensionUISlots, handleExtensionUIRequest } from "../src/extension-ui.ts";
+import { closeExtensionUIDialogs, type ExtensionUISlots, handleExtensionUIRequest } from "../src/extension-ui.ts";
 import { initTheme } from "../src/theme/theme.ts";
 
 /** Records what the request asked the layout to show. */
@@ -44,6 +44,28 @@ describe("extension UI requests", () => {
 		await waitFor(tui, () => terminal.getViewport().join("\n").includes("beta"));
 		terminal.sendInput("\r");
 		await expect(answer).resolves.toEqual({ value: "alpha" });
+		tui.stop();
+	});
+
+	it("dismisses an open dialog when the session switches and leaves its answer pending", async () => {
+		const { tui, terminal } = testTui();
+		const slots = recordingSlots();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "select", title: "Pick one", options: ["alpha", "beta"] },
+			slots,
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("beta"));
+		let settled = false;
+		void answer.then(() => {
+			settled = true;
+		});
+
+		closeExtensionUIDialogs(tui);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(terminal.getViewport().join("\n")).not.toContain("beta");
+		expect(settled).toBe(false);
 		tui.stop();
 	});
 

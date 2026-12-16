@@ -192,6 +192,19 @@ describe("executeCommand", () => {
 		expect(outcome.kind === "handled" ? outcome.text : "").toContain("Keyboard Shortcuts");
 	});
 
+	it("starts a new session and reports it", async () => {
+		const host = fakeHost({ new_session: { cancelled: false } });
+		const outcome = await executeCommand(parseCommandInput("/new"), host);
+		expect(host.calls.at(-1)).toEqual({ type: "new_session" });
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("New session started.");
+	});
+
+	it("stays quiet when a new session was cancelled", async () => {
+		const host = fakeHost({ new_session: { cancelled: true } });
+		const outcome = await executeCommand(parseCommandInput("/new"), host);
+		expect(outcome).toEqual({ kind: "handled" });
+	});
+
 	it("clones the current position", async () => {
 		const host = fakeHost({ clone: { cancelled: false } });
 		const outcome = await executeCommand(parseCommandInput("/clone"), host);
