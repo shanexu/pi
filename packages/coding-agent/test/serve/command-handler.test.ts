@@ -2,7 +2,9 @@
  * The command handler is a behavior-preserving extraction of the RPC switch, so these tests pin
  * the outcome shapes the transports translate into responses.
  */
+
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import type { WireTrustState } from "@earendil-works/pi-protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { type CommandContext, dispatchCommand } from "../../src/modes/serve/command-handler.ts";
 import { createHarness, type Harness } from "../suite/harness.ts";
@@ -146,6 +148,160 @@ describe("dispatchCommand", () => {
 		expect(outcome.kind).toBe("reply");
 		if (outcome.kind !== "reply") return;
 		expect((outcome.data as { markdown: string }).markdown).toContain("#");
+	});
+
+	it("answers get_available_models and rejects an unknown set_model", async () => {
+		harness = await createHarness();
+
+		const models = await dispatchCommand(context(harness), { id: "models", type: "get_available_models" });
+		expect(models.kind).toBe("reply");
+		if (models.kind !== "reply") return;
+		expect((models.data as { models: unknown[] }).models.length).toBeGreaterThan(0);
+
+		const unknown = await dispatchCommand(context(harness), {
+			id: "model",
+			type: "set_model",
+			provider: "no",
+			modelId: "such",
+		});
+		expect(unknown).toEqual({ kind: "error", error: "Model not found: no/such" });
+	});
+
+	it("sets and lists thinking levels", async () => {
+		harness = await createHarness({ models: [{ id: "faux-reasoner", name: "faux-reasoner", reasoning: true }] });
+		const model = harness.models[0];
+		await dispatchCommand(context(harness), {
+			id: "model",
+			type: "set_model",
+			provider: model.provider,
+			modelId: model.id,
+		});
+
+		const levels = await dispatchCommand(context(harness), {
+			id: "levels",
+			type: "get_available_thinking_levels",
+		});
+		expect(levels.kind).toBe("reply");
+		if (levels.kind !== "reply") return;
+		expect((levels.data as { levels: string[] }).levels).toContain("high");
+
+		await dispatchCommand(context(harness), { id: "set", type: "set_thinking_level", level: "high" });
+		expect(harness.session.thinkingLevel).toBe("high");
+	});
+
+	it("lists the session's messages and commands", async () => {
+		harness = await createHarness();
+
+		const messages = await dispatchCommand(context(harness), { id: "messages", type: "get_messages" });
+		expect(messages.kind).toBe("reply");
+		if (messages.kind !== "reply") return;
+		expect(messages.data).toEqual({ messages: harness.session.messages });
+
+		const commands = await dispatchCommand(context(harness), { id: "commands", type: "get_commands" });
+		expect(commands.kind).toBe("reply");
+		if (commands.kind !== "reply") return;
+		const list = (commands.data as { commands: Array<{ name: string; source: string }> }).commands;
+		expect(Array.isArray(list)).toBe(true);
+		for (const command of list) {
+			expect(command.name.length).toBeGreaterThan(0);
+			expect(["extension", "prompt", "skill", "command"]).toContain(command.source);
+		}
+	});
+
+	it("renames the session and reports the new name through get_state", async () => {
+		harness = await createHarness();
+
+		const renamed = await dispatchCommand(context(harness), {
+			id: "name",
+			type: "set_session_name",
+			name: "  focused session  ",
+		});
+		expect(renamed).toEqual({ kind: "reply" });
+		expect(harness.session.sessionName).toBe("focused session");
+
+		const state = await dispatchCommand(context(harness), { id: "state", type: "get_state" });
+		expect(state.kind).toBe("reply");
+		if (state.kind !== "reply") return;
+		expect(state.data).toMatchObject({ sessionName: "focused session" });
+	});
+
+	it("refuses to clone an empty session", async () => {
+		harness = await createHarness();
+
+		const outcome = await dispatchCommand(context(harness), { id: "clone", type: "clone" });
+
+		expect(outcome).toEqual({ kind: "error", error: "Cannot clone session: no current entry selected" });
+	});
+
+	it("answers entries, tree, fork messages and last assistant text for an empty session", async () => {
+		harness = await createHarness();
+
+		const entries = await dispatchCommand(context(harness), { id: "entries", type: "get_entries" });
+		expect(entries).toEqual({ kind: "reply", data: { entries: [], leafId: null } });
+
+		const tree = await dispatchCommand(context(harness), { id: "tree", type: "get_tree" });
+		expect(tree).toEqual({ kind: "reply", data: { tree: [], leafId: null } });
+
+		const forks = await dispatchCommand(context(harness), { id: "forks", type: "get_fork_messages" });
+		expect(forks).toEqual({ kind: "reply", data: { messages: [] } });
+
+		const last = await dispatchCommand(context(harness), {
+			id: "last",
+			type: "get_last_assistant_text",
+		});
+		expect(last).toEqual({ kind: "reply", data: { text: null } });
+	});
+
+	it("reads and writes the scoped models setting", async () => {
+		harness = await createHarness({ models: [{ id: "m1" }, { id: "m2" }] });
+
+		const before = await dispatchCommand(context(harness), { id: "scoped", type: "get_scoped_models" });
+		expect(before.kind).toBe("reply");
+		if (before.kind !== "reply") return;
+		const available = (before.data as { availableModels: Array<{ provider: string; id: string }> }).availableModels;
+		const ids = available.map((model) => `${model.provider}/${model.id}`);
+		expect(ids.length).toBeGreaterThan(1);
+
+		const after = await dispatchCommand(context(harness), {
+			id: "set-scoped",
+			type: "set_scoped_models",
+			enabledModelIds: [ids[0]!],
+		});
+		expect(after.kind).toBe("reply");
+		if (after.kind !== "reply") return;
+		expect(after.data).toMatchObject({ enabledModelIds: [ids[0]!] });
+
+		const all = await dispatchCommand(context(harness), {
+			id: "set-all",
+			type: "set_scoped_models",
+			enabledModelIds: ids,
+		});
+		expect(all.kind).toBe("reply");
+		if (all.kind !== "reply") return;
+		expect(all.data).toMatchObject({ enabledModelIds: null });
+	});
+
+	it("saves a trust decision returned by set_trust", async () => {
+		harness = await createHarness();
+		const initial = await dispatchCommand(context(harness), { id: "trust", type: "get_trust" });
+		expect(initial.kind).toBe("reply");
+		if (initial.kind !== "reply") return;
+		const state = initial.data as WireTrustState;
+		const trusted = state.options.find((option) => option.trusted);
+		expect(trusted).toBeDefined();
+		if (!trusted) return;
+
+		const outcome = await dispatchCommand(context(harness), {
+			id: "set-trust",
+			type: "set_trust",
+			updates: trusted.updates,
+		});
+		expect(outcome.kind).toBe("reply");
+		if (outcome.kind !== "reply") return;
+		expect(outcome.data).toMatchObject({
+			cwd: state.cwd,
+			savedDecision: { path: state.cwd, decision: true },
+		});
 	});
 
 	it("answers a rejected command with an error", async () => {

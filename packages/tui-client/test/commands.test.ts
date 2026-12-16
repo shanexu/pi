@@ -226,6 +226,87 @@ describe("executeCommand", () => {
 		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Session imported from: /tmp/a.jsonl");
 	});
 
+	it("lists available models without a model argument", async () => {
+		const host = fakeHost({
+			get_available_models: {
+				models: [
+					{ provider: "p", id: "a", name: "A" },
+					{ provider: "p", id: "b", name: "B" },
+				],
+			},
+		});
+		const outcome = await executeCommand(parseCommandInput("/model"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toContain("p/a");
+		expect(outcome.kind === "handled" ? outcome.text : "").toContain("p/b");
+	});
+
+	it("reports a model argument that matches nothing", async () => {
+		const host = fakeHost({ get_available_models: { models: [{ provider: "p", id: "a", name: "A" }] } });
+		const outcome = await executeCommand(parseCommandInput("/model zzz"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("No model matches zzz. Run /model to list them.");
+	});
+
+	it("lists available thinking levels without an argument", async () => {
+		const host = fakeHost({ get_available_thinking_levels: { levels: ["off", "high"] } });
+		const outcome = await executeCommand(parseCommandInput("/thinking"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Thinking levels: off, high");
+	});
+
+	it("reports session status from the session statistics", async () => {
+		const host = fakeHost({
+			get_session_stats: {
+				totalMessages: 3,
+				tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
+				cost: 0,
+			},
+		});
+		const outcome = await executeCommand(parseCommandInput("/status"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe(
+			"Messages: 3\nTokens: in 10, out 20, cache read 30, cache write 40\nCost: $0.00",
+		);
+	});
+
+	it("reports the current session identity and file", async () => {
+		const host = fakeHost({
+			get_state: {
+				sessionName: "demo",
+				sessionId: "s1",
+				model: { provider: "p", id: "m" },
+				thinkingLevel: "high",
+				sessionFile: "/work/s1.jsonl",
+			},
+		});
+		const outcome = await executeCommand(parseCommandInput("/session"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe(
+			"Session: demo (s1)\nModel: p/m\nThinking: high\nFile: /work/s1.jsonl",
+		);
+	});
+
+	it("names the session through set_session_name", async () => {
+		const host = fakeHost({ set_session_name: undefined });
+		const outcome = await executeCommand(parseCommandInput("/name demo run"), host);
+		expect(host.calls.at(-1)).toEqual({ type: "set_session_name", name: "demo run" });
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Session name: demo run");
+	});
+
+	it("explains /name usage when no name is given", async () => {
+		const host = fakeHost();
+		const outcome = await executeCommand(parseCommandInput("/name"), host);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Usage: /name <name>");
+		expect(host.calls).toHaveLength(0);
+	});
+
+	it("exports the session and reports the output path", async () => {
+		const host = fakeHost({ export_html: { path: "/tmp/out.html" } });
+		const outcome = await executeCommand(parseCommandInput("/export"), host);
+		expect(host.calls.at(-1)).toEqual({ type: "export_html" });
+		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Exported: /tmp/out.html");
+
+		const explicit = await executeCommand(parseCommandInput("/export /tmp/x.html"), host);
+		expect(host.calls.at(-1)).toEqual({ type: "export_html", outputPath: "/tmp/x.html" });
+		expect(explicit.kind).toBe("handled");
+	});
+
 	it("detaches on /quit", async () => {
 		const host = fakeHost();
 		await expect(executeCommand(parseCommandInput("/quit"), host)).resolves.toEqual({ kind: "detach" });
