@@ -13,6 +13,8 @@ interface FakeHost extends CommandHost {
 	detached: boolean;
 	confirmed: boolean;
 	confirmCalls: Array<{ title: string; message: string }>;
+	modelSearches: Array<string | undefined>;
+	opened: string[];
 }
 
 /** A host that records what the command layer asked for and answers from `data`. */
@@ -26,6 +28,8 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 		detached: false,
 		confirmed: true,
 		confirmCalls: [],
+		modelSearches: [],
+		opened: [],
 		call: async <K extends CommandType>(command: CommandFor<K>) => {
 			calls.push(command);
 			if (data[command.type] === "fail") {
@@ -45,6 +49,22 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 		confirm: async (title, message) => {
 			host.confirmCalls.push({ title, message });
 			return host.confirmed;
+		},
+		selectModel: async (initialSearch) => {
+			host.modelSearches.push(initialSearch);
+			return undefined;
+		},
+		selectThinkingLevel: async () => {
+			host.opened.push("thinking");
+			return undefined;
+		},
+		selectScopedModels: async () => {
+			host.opened.push("scoped-models");
+			return undefined;
+		},
+		selectTheme: async () => {
+			host.opened.push("theme");
+			return undefined;
 		},
 		detach: () => {
 			host.detached = true;
@@ -106,34 +126,6 @@ describe("executeCommand", () => {
 	it("passes a session command through as a prompt", async () => {
 		const outcome = await executeCommand(parseCommandInput("/skill:pdf out.pdf"), fakeHost({}, ["skill:pdf"]));
 		expect(outcome).toEqual({ kind: "prompt", text: "/skill:pdf out.pdf" });
-	});
-
-	it("switches to an exactly named model", async () => {
-		const host = fakeHost({
-			get_available_models: {
-				models: [
-					{ provider: "mify", id: "deepseek-flash" },
-					{ provider: "mify", id: "deepseek-pro" },
-				],
-			},
-		});
-		const outcome = await executeCommand(parseCommandInput("/model deepseek-flash"), host);
-		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Model: mify/deepseek-flash");
-		expect(host.calls.at(-1)).toEqual({ type: "set_model", provider: "mify", modelId: "deepseek-flash" });
-	});
-
-	it("refuses an ambiguous model reference without switching", async () => {
-		const host = fakeHost({
-			get_available_models: {
-				models: [
-					{ provider: "a", id: "deepseek-flash" },
-					{ provider: "b", id: "deepseek-flash" },
-				],
-			},
-		});
-		const outcome = await executeCommand(parseCommandInput("/model deepseek-flash"), host);
-		expect(outcome.kind === "handled" ? outcome.text : "").toMatch(/Several models match/);
-		expect(host.calls.map((command) => command.type)).toEqual(["get_available_models"]);
 	});
 
 	it("rejects an unknown thinking level", async () => {
@@ -226,30 +218,30 @@ describe("executeCommand", () => {
 		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Session imported from: /tmp/a.jsonl");
 	});
 
-	it("lists available models without a model argument", async () => {
-		const host = fakeHost({
-			get_available_models: {
-				models: [
-					{ provider: "p", id: "a", name: "A" },
-					{ provider: "p", id: "b", name: "B" },
-				],
-			},
-		});
+	it("opens the model selector without a search argument", async () => {
+		const host = fakeHost();
 		const outcome = await executeCommand(parseCommandInput("/model"), host);
-		expect(outcome.kind === "handled" ? outcome.text : "").toContain("p/a");
-		expect(outcome.kind === "handled" ? outcome.text : "").toContain("p/b");
+		expect(host.modelSearches).toEqual([undefined]);
+		expect(outcome.kind === "handled" ? outcome.text : "").toBeUndefined();
 	});
 
-	it("reports a model argument that matches nothing", async () => {
-		const host = fakeHost({ get_available_models: { models: [{ provider: "p", id: "a", name: "A" }] } });
-		const outcome = await executeCommand(parseCommandInput("/model zzz"), host);
-		expect(outcome.kind === "handled" ? outcome.text : "").toBe("No model matches zzz. Run /model to list them.");
+	it("passes a model search argument to the selector", async () => {
+		const host = fakeHost();
+		await executeCommand(parseCommandInput("/model zzz"), host);
+		expect(host.modelSearches).toEqual(["zzz"]);
 	});
 
-	it("lists available thinking levels without an argument", async () => {
+	it("opens the thinking selector without an argument", async () => {
 		const host = fakeHost({ get_available_thinking_levels: { levels: ["off", "high"] } });
-		const outcome = await executeCommand(parseCommandInput("/thinking"), host);
-		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Thinking levels: off, high");
+		await executeCommand(parseCommandInput("/thinking"), host);
+		expect(host.opened).toEqual(["thinking"]);
+	});
+
+	it("opens the scoped models and theme selectors", async () => {
+		const host = fakeHost();
+		await executeCommand(parseCommandInput("/scoped-models"), host);
+		await executeCommand(parseCommandInput("/theme"), host);
+		expect(host.opened).toEqual(["scoped-models", "theme"]);
 	});
 
 	it("reports session status from the session statistics", async () => {
@@ -332,8 +324,10 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 				"new",
 				"quit",
 				"reload",
+				"scoped-models",
 				"session",
 				"status",
+				"theme",
 				"thinking",
 			].sort(),
 		);

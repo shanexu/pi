@@ -39,8 +39,23 @@ import { editInExternalEditor } from "./external-editor.ts";
 import type { AppKeybinding } from "./keybindings.ts";
 import { KeybindingsManager } from "./keybindings-manager.ts";
 import { createInteractiveTui } from "./renderer.ts";
+import {
+	openModelSelector,
+	openScopedModelsSelector,
+	openThemeSelector,
+	openThinkingSelector,
+	type SelectorContext,
+} from "./selectors.ts";
 import type { RenderIndicator } from "./state.ts";
-import { initTheme, theme } from "./theme/theme.ts";
+import {
+	getTerminalTheme,
+	initTheme,
+	resolveThemeSetting,
+	SYSTEM_THEME_NAME,
+	setCustomThemesDir,
+	setTheme,
+	theme,
+} from "./theme/theme.ts";
 import { TranscriptView } from "./transcript.ts";
 
 /** Everything a launcher tells the client before it dials. */
@@ -76,6 +91,7 @@ const EXIT_PROTOCOL = 3;
  */
 export async function runAttachedClient(options: RunAttachedClientOptions): Promise<number> {
 	initTheme(undefined, false);
+	if (options.agentDir !== undefined) setCustomThemesDir(join(options.agentDir, "themes"));
 	const client = new AttachClient({
 		socketPath: options.socketPath,
 		client: options.client ?? { name: "pi attach", version: "0" },
@@ -209,17 +225,19 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 
 	const statusRows = new Map<string, Text>();
 	const widgetRows = new Map<string, { text: Text; placement: "aboveEditor" | "belowEditor" }>();
+	const call: CommandHost["call"] = async <K extends CommandType>(command: CommandFor<K>) => {
+		const response = await client.request(command);
+		scheduleFooterRefresh();
+		if (!response.success) {
+			throw new Error(response.error ?? `${command.type} failed`);
+		}
+		// The server fills response data by the protocol's command result map; the record envelope
+		// types it unknown, so this is where the wire shape is asserted once for all commands.
+		return response.data as CommandResultOf<K>;
+	};
+	const selectorContext: SelectorContext = { call, note: addNote };
 	const host: CommandHost = {
-		call: async <K extends CommandType>(command: CommandFor<K>) => {
-			const response = await client.request(command);
-			scheduleFooterRefresh();
-			if (!response.success) {
-				throw new Error(response.error ?? `${command.type} failed`);
-			}
-			// The server fills response data by the protocol's command result map; the record envelope
-			// types it unknown, so this is where the wire shape is asserted once for all commands.
-			return response.data as CommandResultOf<K>;
-		},
+		call,
 		send: (command) => client.send(command),
 		sessionCommands: () => sessionCommands,
 		copyText: async (text) => {
@@ -231,6 +249,10 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			}
 		},
 		confirm: (title, message) => confirmDialog(tui, title, message),
+		selectModel: (initialSearch) => openModelSelector(tui, selectorContext, initialSearch),
+		selectThinkingLevel: () => openThinkingSelector(tui, selectorContext),
+		selectScopedModels: () => openScopedModelsSelector(tui, selectorContext),
+		selectTheme: () => openThemeSelector(tui, selectorContext),
 		detach: () => {
 			client.close();
 			finish?.();
@@ -624,6 +646,13 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		const message = error instanceof Error ? error.message : String(error);
 		process.stderr.write(`${message}\n`);
 		return message.includes("refused the attach") ? EXIT_BUSY : EXIT_FAILED;
+	}
+	try {
+		const themeState = await host.call({ type: "get_themes" });
+		const themeName = resolveThemeSetting(themeState.current, getTerminalTheme()) ?? SYSTEM_THEME_NAME;
+		setTheme(themeName, false);
+	} catch {
+		// Keep the default theme when the session does not report one.
 	}
 	tui.start();
 	await primeCompletion();

@@ -41,6 +41,16 @@
 			"types": "./dist/render/*.d.ts",
 			"import": "./dist/render/*.js"
 		},
+		"./model-search": {
+			"source": "./src/model-search.ts",
+			"types": "./dist/model-search.d.ts",
+			"import": "./dist/model-search.js"
+		},
+		"./model-catalog-refresh": {
+			"source": "./src/model-catalog-refresh.ts",
+			"types": "./dist/model-catalog-refresh.d.ts",
+			"import": "./dist/model-catalog-refresh.js"
+		},
 		"./external-editor": {
 			"source": "./src/external-editor.ts",
 			"types": "./dist/external-editor.d.ts",

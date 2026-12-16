@@ -128,6 +128,10 @@ function clientHost(client: AttachClient, sessionCommands: string[] = []): Comma
 		sessionCommands: () => new Set(sessionCommands),
 		copyText: async () => true,
 		confirm: async () => true,
+		selectModel: async () => undefined,
+		selectThinkingLevel: async () => undefined,
+		selectScopedModels: async () => undefined,
+		selectTheme: async () => undefined,
 		detach: () => client.close(),
 	};
 }

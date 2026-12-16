@@ -39,10 +39,20 @@ async function runSlashCommand(name: string, args: string, host: CommandHost): P
 		switch (name) {
 			case "help":
 				return { kind: "handled", text: helpText() };
-			case "model":
-				return await runModelCommand(args, host);
+			case "model": {
+				const text = await host.selectModel(args.length > 0 ? args : undefined);
+				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
+			}
 			case "thinking":
 				return await runThinkingCommand(args, host);
+			case "scoped-models": {
+				const text = await host.selectScopedModels();
+				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
+			}
+			case "theme": {
+				const text = await host.selectTheme();
+				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
+			}
 			case "compact":
 				return await runCompactCommand(args, host);
 			case "new": {
@@ -96,42 +106,14 @@ function helpText(): string {
 	return lines.join("\n");
 }
 
-async function runModelCommand(args: string, host: CommandHost): Promise<CommandOutcome> {
-	const { models } = await host.call({ type: "get_available_models" });
-	if (args.length === 0) {
-		const lines = ["Models:", ""];
-		for (const model of models.slice(0, 20)) {
-			lines.push(`  ${model.provider}/${model.id}`);
-		}
-		if (models.length > 20) {
-			lines.push(`  … ${models.length - 20} more; /model <provider/model>`);
-		}
-		return { kind: "handled", text: lines.join("\n") };
-	}
-	const matches = models.filter((model) => `${model.provider}/${model.id}` === args || model.id === args);
-	const candidates =
-		matches.length > 0 ? matches : models.filter((model) => `${model.provider}/${model.id}`.includes(args));
-	const [chosen, second] = candidates;
-	if (chosen === undefined) {
-		return { kind: "handled", text: `No model matches ${args}. Run /model to list them.` };
-	}
-	if (second !== undefined) {
-		const list = candidates
-			.slice(0, 8)
-			.map((model) => `${model.provider}/${model.id}`)
-			.join(", ");
-		return { kind: "handled", text: `Several models match ${args}: ${list}` };
-	}
-	await host.call({ type: "set_model", provider: chosen.provider, modelId: chosen.id });
-	return { kind: "handled", text: `Model: ${chosen.provider}/${chosen.id}` };
-}
-
 async function runThinkingCommand(args: string, host: CommandHost): Promise<CommandOutcome> {
 	const { levels } = await host.call({ type: "get_available_thinking_levels" });
 	if (args.length === 0) {
-		return { kind: "handled", text: `Thinking levels: ${levels.join(", ")}` };
+		const text = await host.selectThinkingLevel();
+		return text === undefined ? { kind: "handled" } : { kind: "handled", text };
 	}
-	const match = levels.find((level) => level === args);
+	const normalized = args.trim().toLowerCase();
+	const match = levels.find((level) => level.toLowerCase() === normalized);
 	if (match === undefined) {
 		return { kind: "handled", text: `Unknown thinking level ${args}. Available: ${levels.join(", ")}` };
 	}

@@ -15,6 +15,14 @@ export interface CommandHost {
 	copyText(text: string): Promise<boolean>;
 	/** Asks the user a yes/no question through the client's dialog layer. */
 	confirm(title: string, message: string): Promise<boolean>;
+	/** Opens the model selector and resolves with a status line to show, if any. */
+	selectModel(initialSearch?: string): Promise<string | undefined>;
+	/** Opens the thinking level selector and resolves with a status line to show, if any. */
+	selectThinkingLevel(): Promise<string | undefined>;
+	/** Opens the scoped models selector and resolves when it closes. */
+	selectScopedModels(): Promise<string | undefined>;
+	/** Opens the theme selector and resolves with a status line to show, if any. */
+	selectTheme(): Promise<string | undefined>;
 	/** Ends this attach; the session server keeps running. */
 	detach(): void;
 }
