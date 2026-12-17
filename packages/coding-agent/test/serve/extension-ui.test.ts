@@ -68,6 +68,20 @@ describe("server extension UI", () => {
 		await expect(ui.uiContext.input("title", "placeholder", { timeout: 10 })).resolves.toBeUndefined();
 	});
 
+	it("treats custom components as an unsupported no-op", async () => {
+		const { sent, ui } = bridge();
+		let created = false;
+
+		const result = await ui.uiContext.custom(() => {
+			created = true;
+			return { render: () => [], invalidate: () => {} };
+		});
+
+		expect(result).toBeUndefined();
+		expect(created).toBe(false);
+		expect(sent).toEqual([]);
+	});
+
 	it("sends notifications and status updates without waiting for an answer", () => {
 		const { sent, ui } = bridge();
 

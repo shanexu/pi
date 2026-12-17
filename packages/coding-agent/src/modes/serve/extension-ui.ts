@@ -162,9 +162,10 @@ export function createServerExtensionUI(options: ServerExtensionUIOptions): Serv
 			options.send(randomUUID(), { method: "setTitle", title });
 		},
 
-		async custom() {
-			// A custom component needs a terminal, which a client reserves for itself.
-			return undefined as never;
+		custom<T>(): Promise<T> {
+			// Component factories need a terminal the server does not own, so custom() is a documented no-op
+			// like RPC mode. Extensions use dialogs or guard their component UI with ctx.mode === "tui".
+			return Promise.resolve(undefined as T);
 		},
 
 		pasteToEditor(text: string): void {

@@ -60,6 +60,12 @@ The prompt editor also provides:
 - `Ctrl+V` pastes copied files as quoted paths in `!` bash mode and newline-separated paths otherwise, saves a copied image to a temp file and inserts its path, or inserts plain text from the clipboard.
 - `Ctrl+G` opens the current prompt in `$VISUAL`/`$EDITOR` (nano, or notepad on Windows) and puts the saved text back on return.
 
+## Extensions
+
+Extensions run in the server. Their `ctx.mode` is `"server"` and `ctx.hasUI` is `true`. Dialog methods (`select`, `confirm`, `input`, `editor`) cross the protocol, as do `notify`, `setStatus`, `setWidget` with string lines, `setTitle`, `setEditorText`, working-state methods, and status updates. Component factories (`custom()`, `setFooter`, `setHeader`, `setEditorComponent`, widget factories), terminal input listeners, autocomplete providers, and theme switching are unsupported or no-ops in server mode; `custom()` resolves `undefined`. Use `ctx.mode === "tui"` to guard terminal-only UI.
+
+`custom()` components cannot cross the wire because they are arbitrary terminal components with keyboard and mouse handlers. Extensions that need a custom screen should check `ctx.mode === "tui"` and use the data dialog methods otherwise.
+
 ## Compatibility
 
 The socket path, protocol records, and version negotiation are documented in `packages/protocol` (`src/records.ts`, `src/events.ts`). The server and client compare protocol versions in the handshake; a mismatch ends the attachment with exit code `3` and names both versions.
