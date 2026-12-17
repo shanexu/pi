@@ -10,6 +10,15 @@ export interface WireEntryBase {
 	timestamp: string;
 }
 
+/** A transcript notice derived by the server from session state and user settings. */
+export type WireNotice =
+	| { kind: "cache_warm"; cost: number; note?: string }
+	| { kind: "cache_miss"; text: string }
+	| { kind: "reasoning_drop"; text: string }
+	| { kind: "compaction_cost"; text: string }
+	| { kind: "new_version"; text: string }
+	| { kind: "package_update"; text: string };
+
 /** The entry variants a client renders; the server drops the ones that exist only for persistence. */
 export type WireEntry =
 	| (WireEntryBase & { type: "message"; message: AgentMessage })
@@ -28,7 +37,8 @@ export type WireEntry =
 			type: "custom";
 			customType: string;
 			data?: unknown;
-	  });
+	  })
+	| (WireEntryBase & { type: "notice"; notice: WireNotice });
 
 /** A tool result or partial result as it rides the wire: its blocks plus the details a renderer reads. */
 export interface WireToolResult {

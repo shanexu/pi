@@ -25,6 +25,7 @@ import { ServerAuth } from "./auth.ts";
 import { type CommandContext, dispatchCommand } from "./command-handler.ts";
 import { createServerExtensionUI, type ServerExtensionUI } from "./extension-ui.ts";
 import { InFlightTracker } from "./inflight.ts";
+import { liveNotices } from "./notices.ts";
 import { buildSessionState } from "./snapshot.ts";
 import type { SessionTransport } from "./transport.ts";
 import { toWireEvent } from "./wire-events.ts";
@@ -243,7 +244,13 @@ export class SessionServer {
 		switch (outcome.kind) {
 			case "reply":
 				this.emit({ type: "response", id, command: command.type, success: true, data: outcome.data });
-				if (command.type === "reload" || command.type === "navigate_tree") this.refreshState();
+				if (
+					command.type === "reload" ||
+					command.type === "navigate_tree" ||
+					(command.type === "set_setting" && command.change.key === "notice")
+				) {
+					this.refreshState();
+				}
 				return;
 			case "reply-later": {
 				const reply = await outcome.reply;
@@ -357,7 +364,25 @@ export class SessionServer {
 		const wire = toWireEvent(event, this.blobs);
 		if (!wire) return;
 		// Before the snapshot the event's effect is already part of what the snapshot will say.
-		if (this.snapshotSent) this.emit({ type: "event", event: wire });
+		if (this.snapshotSent) {
+			this.emit({ type: "event", event: wire });
+			const session = this.runtimeHost.session;
+			for (const notice of liveNotices(session, event)) {
+				this.emit({
+					type: "event",
+					event: {
+						type: "entry_appended",
+						entry: {
+							id: notice.entryId,
+							parentId: null,
+							timestamp: notice.timestamp,
+							type: "notice",
+							notice: notice.notice,
+						},
+					},
+				});
+			}
+		}
 		if (event.type === "agent_settled") this.maybeShutdown();
 	};
 

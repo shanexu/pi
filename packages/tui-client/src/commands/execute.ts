@@ -161,15 +161,46 @@ async function runNameCommand(args: string, host: CommandHost): Promise<CommandO
 }
 
 async function runSessionCommand(host: CommandHost): Promise<CommandOutcome> {
-	const state = await host.call({ type: "get_state" });
+	const [state, stats] = await Promise.all([
+		host.call({ type: "get_state" }),
+		host.call({ type: "get_session_stats" }),
+	]);
 	const model = state.model === undefined ? "(none)" : `${state.model.provider}/${state.model.id}`;
 	const lines = [
-		`Session: ${state.sessionName ?? "(unnamed)"} (${state.sessionId})`,
+		`Session: ${stats.sessionName ?? state.sessionName ?? "(unnamed)"} (${state.sessionId})`,
 		`Model: ${model}`,
 		`Thinking: ${state.thinkingLevel}`,
 	];
 	if (state.sessionFile !== undefined) {
 		lines.push(`File: ${state.sessionFile}`);
+	}
+	if (stats.entryCount !== undefined) {
+		lines.push(
+			`Entries: ${stats.entryCount}${stats.leafId ? ` (leaf ${stats.leafId})` : ""}`,
+			`Messages: ${stats.totalMessages} total (${stats.userMessages} user, ${stats.assistantMessages} assistant)`,
+			`Tools: ${stats.toolCalls} calls, ${stats.toolResults} results`,
+		);
+	}
+	const promptTokens = stats.tokens.input + stats.tokens.cacheRead + stats.tokens.cacheWrite;
+	lines.push(
+		`Tokens: ${promptTokens.toLocaleString()} in (${stats.tokens.cacheRead.toLocaleString()} cached, ${(stats.tokens.input + stats.tokens.cacheWrite).toLocaleString()} uncached), ${stats.tokens.output.toLocaleString()} out, ${stats.tokens.total.toLocaleString()} total`,
+	);
+	if (stats.latestCacheHitRate !== undefined) {
+		lines.push(`Cache hit rate: ${stats.latestCacheHitRate.toFixed(1)}%`);
+	}
+	if (stats.cacheWarmingMode !== undefined || stats.cacheWarmingStatus !== undefined) {
+		lines.push(`Cache warming: ${stats.cacheWarmingMode ?? "unknown"}; ${stats.cacheWarmingStatus ?? "Inactive"}`);
+	}
+	const cost = stats.cacheWaste;
+	const costLine =
+		stats.cost > 0 || (cost !== undefined && cost.missedTokens > 0)
+			? `Cost: $${stats.cost.toFixed(3)}${cost && cost.missedTokens > 0 ? `; ${cost.missedTokens.toLocaleString()} tokens re-billed ($${cost.missedCost.toFixed(3)}, ${cost.missCount} ${cost.missCount === 1 ? "miss" : "misses"})` : ""}`
+			: undefined;
+	if (costLine !== undefined) lines.push(costLine);
+	if (stats.usageBreakdown !== undefined && stats.usageBreakdown.length > 1) {
+		for (const entry of stats.usageBreakdown) {
+			lines.push(`  ${entry.key}: $${entry.cost.toFixed(3)} (${entry.tokens.toLocaleString()} tokens)`);
+		}
 	}
 	return { kind: "handled", text: lines.join("\n") };
 }

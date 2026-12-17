@@ -36,8 +36,23 @@ async function fakeServer(): Promise<FakeServer> {
 	const answers: Record<string, unknown> = {
 		get_session_stats: {
 			totalMessages: 2,
-			tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+			userMessages: 1,
+			assistantMessages: 1,
+			toolCalls: 0,
+			toolResults: 0,
+			sessionFile: "/work/s1.jsonl",
+			sessionId: "s1",
+			entryCount: 2,
+			leafId: "e2",
+			tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 },
 			cost: 0.5,
+			cacheWarmingMode: "idle",
+			cacheWarmingStatus: "Idle",
+			cacheWaste: { missedTokens: 100, missCount: 1, missedCost: 0.02 },
+			usageBreakdown: [
+				{ key: "p/m", cost: 0.5, tokens: 10 },
+				{ key: "Tools/summaries", cost: 0.1, tokens: 5 },
+			],
 		},
 		get_state: {
 			model: { provider: "p", id: "m", name: "M" },
@@ -168,9 +183,26 @@ describe("command dispatch with a fake server", () => {
 
 		const session = await executeCommand(parseCommandInput("/session"), host);
 		expect(session.kind === "handled" ? session.text : "").toBe(
-			"Session: demo (s1)\nModel: p/m\nThinking: high\nFile: /work/s1.jsonl",
+			[
+				"Session: demo (s1)",
+				"Model: p/m",
+				"Thinking: high",
+				"File: /work/s1.jsonl",
+				"Entries: 2 (leaf e2)",
+				"Messages: 2 total (1 user, 1 assistant)",
+				"Tools: 0 calls, 0 results",
+				"Tokens: 8 in (3 cached, 5 uncached), 2 out, 10 total",
+				"Cache warming: idle; Idle",
+				"Cost: $0.500; 100 tokens re-billed ($0.020, 1 miss)",
+				"  p/m: $0.500 (10 tokens)",
+				"  Tools/summaries: $0.100 (5 tokens)",
+			].join("\n"),
 		);
-		expect(server.commands.map((command) => command.type)).toEqual(["get_session_stats", "get_state"]);
+		expect(server.commands.map((command) => command.type)).toEqual([
+			"get_session_stats",
+			"get_state",
+			"get_session_stats",
+		]);
 		client.close();
 	});
 

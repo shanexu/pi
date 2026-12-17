@@ -53,7 +53,10 @@ export function buildFooterState(session: AgentSession): FooterState {
 	if (sessionName) state.sessionName = sessionName;
 	const branch = readGitBranch(cwd);
 	if (branch) state.gitBranch = branch;
-	if (model) state.model = { provider: model.provider, id: model.id, reasoning: model.reasoning };
+	if (model) {
+		state.model = { provider: model.provider, id: model.id, reasoning: model.reasoning };
+		if (model.contextWindow !== undefined) state.model.contextWindow = model.contextWindow;
+	}
 	const routed = session.routedModel;
 	if (routed) {
 		state.routedModel = {

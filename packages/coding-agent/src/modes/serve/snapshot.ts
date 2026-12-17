@@ -10,9 +10,10 @@ import type { BlobStore } from "../../core/blob-store.ts";
 import { mapImages, mapMessageImages } from "../../core/message-images.ts";
 import type { SessionEntry } from "../../core/session-manager.ts";
 import type { InFlightTracker } from "./inflight.ts";
+import { type NoticeSessionSource, snapshotNotices } from "./notices.ts";
 
 /** What the builder needs from a session; AgentSession satisfies it without a cast. */
-export interface SessionStateSource {
+export interface SessionStateSource extends NoticeSessionSource {
 	sessionId: string;
 	sessionFile: string | undefined;
 	sessionName: string | undefined;
@@ -71,9 +72,20 @@ export function buildSessionState(
 	blobs: BlobStore,
 ): SessionState {
 	const entries: WireEntry[] = [];
+	const notices = snapshotNotices(session);
 	for (const entry of session.sessionManager.getEntries()) {
 		const wire = toWireEntry(entry, blobs);
 		if (wire) entries.push(wire);
+		const notice = notices.get(entry.id);
+		if (notice) {
+			entries.push({
+				id: `${entry.id}:notice:${notice.kind}`,
+				parentId: entry.id,
+				timestamp: entry.timestamp,
+				type: "notice",
+				notice,
+			});
+		}
 	}
 
 	const state: SessionState = {

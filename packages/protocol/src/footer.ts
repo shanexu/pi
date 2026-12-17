@@ -21,6 +21,7 @@ export interface FooterModel {
 	provider: string;
 	id: string;
 	reasoning: boolean;
+	contextWindow?: number;
 }
 
 export interface FooterState {

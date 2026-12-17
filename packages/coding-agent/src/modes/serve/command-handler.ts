@@ -14,12 +14,15 @@ import type {
 import { getChangelogPath } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { prefixAutocompleteDescription } from "../../core/autocomplete-description.ts";
+import { computeCacheWaste } from "../../core/cache-stats.ts";
+import { formatCacheWarmingStatus } from "../../core/cache-warmer.ts";
 import {
 	deleteSessionFile,
 	importStoredSession,
 	listStoredSessions,
 	renameStoredSession,
 } from "../../core/session-files.ts";
+import { getUsageCostBreakdown } from "../../core/usage-totals.ts";
 import { normalizeChangelogLinks, parseChangelog } from "../../utils/changelog.ts";
 import type { ServerAuth } from "./auth.ts";
 import { buildFooterState } from "./footer.ts";
@@ -288,7 +291,34 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		// =================================================================
 
 		case "get_session_stats": {
-			return reply("get_session_stats", session.getSessionStats());
+			const stats = session.getSessionStats();
+			const entries = session.sessionManager.getEntries();
+			let latestCacheHitRate: number | undefined;
+			for (const entry of entries) {
+				if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+				const promptTokens =
+					entry.message.usage.input + entry.message.usage.cacheRead + entry.message.usage.cacheWrite;
+				latestCacheHitRate = promptTokens > 0 ? (entry.message.usage.cacheRead / promptTokens) * 100 : undefined;
+			}
+			const cacheWarmingStatus = session.cacheWarmingStatus;
+			const data = {
+				...stats,
+				...(session.sessionManager.getSessionName() === undefined
+					? {}
+					: { sessionName: session.sessionManager.getSessionName() }),
+				entryCount: entries.length,
+				leafId: session.sessionManager.getLeafId(),
+				...(latestCacheHitRate === undefined ? {} : { latestCacheHitRate }),
+				autoCompactionEnabled: session.autoCompactionEnabled,
+				autoRetryEnabled: session.autoRetryEnabled,
+				cacheWarmingMode: session.settingsManager.getCacheWarmingMode(),
+				...(cacheWarmingStatus === undefined
+					? {}
+					: { cacheWarmingStatus: formatCacheWarmingStatus(cacheWarmingStatus) }),
+				cacheWaste: computeCacheWaste(entries, session.modelRuntime),
+				usageBreakdown: getUsageCostBreakdown(entries),
+			};
+			return reply("get_session_stats", data);
 		}
 
 		case "export_html": {

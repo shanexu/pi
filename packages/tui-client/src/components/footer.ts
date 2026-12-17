@@ -80,6 +80,7 @@ export function parseFooterState(data: unknown): FooterState | undefined {
 		const model = value.model as Record<string, unknown>;
 		if (typeof model.provider === "string" && typeof model.id === "string") {
 			state.model = { provider: model.provider, id: model.id, reasoning: model.reasoning === true };
+			if (typeof model.contextWindow === "number") state.model.contextWindow = model.contextWindow;
 		}
 	}
 	if (typeof value.routedModel === "object" && value.routedModel !== null) {
@@ -144,7 +145,7 @@ export class FooterComponent implements Component {
 		if (state === undefined) {
 			return [];
 		}
-		const contextWindow = state.contextUsage?.contextWindow ?? 0;
+		const contextWindow = state.contextUsage?.contextWindow ?? state.model?.contextWindow ?? 0;
 		const contextPercentValue = state.contextUsage?.percent ?? 0;
 		const contextPercent = state.contextUsage?.percent !== null ? contextPercentValue.toFixed(1) : "?";
 

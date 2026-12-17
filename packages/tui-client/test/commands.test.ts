@@ -307,7 +307,7 @@ describe("executeCommand", () => {
 		);
 	});
 
-	it("reports the current session identity and file", async () => {
+	it("reports the current session identity and statistics", async () => {
 		const host = fakeHost({
 			get_state: {
 				sessionName: "demo",
@@ -316,10 +316,45 @@ describe("executeCommand", () => {
 				thinkingLevel: "high",
 				sessionFile: "/work/s1.jsonl",
 			},
+			get_session_stats: {
+				sessionId: "s1",
+				sessionFile: "/work/s1.jsonl",
+				userMessages: 1,
+				assistantMessages: 1,
+				toolCalls: 2,
+				toolResults: 2,
+				totalMessages: 2,
+				entryCount: 4,
+				leafId: "e4",
+				tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, total: 100 },
+				cost: 0.125,
+				latestCacheHitRate: 30,
+				cacheWarmingMode: "streaming",
+				cacheWarmingStatus: "Active",
+				cacheWaste: { missedTokens: 25_000, missCount: 2, missedCost: 0.15 },
+				usageBreakdown: [
+					{ key: "p/m", cost: 0.125, tokens: 100 },
+					{ key: "Tools/summaries", cost: 0.05, tokens: 20 },
+				],
+			},
 		});
 		const outcome = await executeCommand(parseCommandInput("/session"), host);
 		expect(outcome.kind === "handled" ? outcome.text : "").toBe(
-			"Session: demo (s1)\nModel: p/m\nThinking: high\nFile: /work/s1.jsonl",
+			[
+				"Session: demo (s1)",
+				"Model: p/m",
+				"Thinking: high",
+				"File: /work/s1.jsonl",
+				"Entries: 4 (leaf e4)",
+				"Messages: 2 total (1 user, 1 assistant)",
+				"Tools: 2 calls, 2 results",
+				"Tokens: 80 in (30 cached, 50 uncached), 20 out, 100 total",
+				"Cache hit rate: 30.0%",
+				"Cache warming: streaming; Active",
+				"Cost: $0.125; 25,000 tokens re-billed ($0.150, 2 misses)",
+				"  p/m: $0.125 (100 tokens)",
+				"  Tools/summaries: $0.050 (20 tokens)",
+			].join("\n"),
 		);
 	});
 

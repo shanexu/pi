@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
-import type { ServerRecord, SessionState } from "@earendil-works/pi-protocol";
+import type { ServerRecord, SessionState, WireNotice } from "@earendil-works/pi-protocol";
 import { Container } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it } from "vitest";
 import { BlobReader } from "../src/blobs.ts";
@@ -405,6 +405,32 @@ describe("TranscriptView expansion", () => {
 		view.update({ ...stateFromSnapshot(snapshot(toolEntries)), snapshotEpoch: 99 });
 		expect(view.toggleToolsExpanded()).toBe(true);
 		expect(view.toggleToolsExpanded()).toBe(false);
+	});
+
+	it("renders notice entries and merges back-to-back cache warming notices", () => {
+		const stamp = "2026-12-16T00:00:00.000Z";
+		const notice = (id: string, value: WireNotice): SessionState["entries"][number] => ({
+			id,
+			parentId: null,
+			timestamp: stamp,
+			type: "notice",
+			notice: value,
+		});
+		const entries: SessionState["entries"] = [
+			notice("n1", { kind: "cache_warm", cost: 0.0002, note: "idle" }),
+			notice("n2", { kind: "cache_warm", cost: 0.0003, note: "idle" }),
+			notice("n3", { kind: "cache_miss", text: "Cache miss: 30k tokens re-billed (~$0.05)" }),
+			notice("n4", { kind: "reasoning_drop", text: "OpenAI dropped 1 reasoning item" }),
+			notice("n5", { kind: "new_version", text: "pi 2.0 is available" }),
+		];
+		const { view, rendered } = newView();
+		view.update(stateFromSnapshot(snapshot(entries)));
+		const output = rendered();
+		expect(output.match(/Cache warmed/g)?.length).toBe(1);
+		expect(output).toContain("Cache warmed (idle): $0.0005");
+		expect(output).toContain("Cache miss: 30k tokens re-billed (~$0.05)");
+		expect(output).toContain("OpenAI dropped 1 reasoning item");
+		expect(output).toContain("pi 2.0 is available");
 	});
 });
 

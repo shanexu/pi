@@ -15,6 +15,7 @@ import type {
 	UserMessage,
 } from "@earendil-works/pi-ai";
 import type { CustomMessage } from "./messages.ts";
+import type { WireCacheWarmingMode } from "./settings.ts";
 
 export interface WireSessionEntryBase {
 	type: string;
@@ -153,6 +154,17 @@ export interface WireSessionStats {
 	};
 	cost: number;
 	contextUsage?: WireContextUsage;
+	/** Additional session statistics the /session view shows; optional for older servers. */
+	sessionName?: string;
+	entryCount?: number;
+	leafId?: string | null;
+	latestCacheHitRate?: number;
+	autoCompactionEnabled?: boolean;
+	autoRetryEnabled?: boolean;
+	cacheWarmingMode?: WireCacheWarmingMode;
+	cacheWarmingStatus?: string;
+	cacheWaste?: { missedTokens: number; missCount: number; missedCost: number };
+	usageBreakdown?: { key: string; cost: number; tokens: number }[];
 }
 
 /** The result of a user-initiated bash command. */

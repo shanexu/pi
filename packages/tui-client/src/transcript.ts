@@ -5,7 +5,7 @@
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, TextContent, ToolResultMessage } from "@earendil-works/pi-ai";
-import type { WireEntry, WireToolResult } from "@earendil-works/pi-protocol";
+import type { WireEntry, WireNotice, WireToolResult } from "@earendil-works/pi-protocol";
 import type { Container, TUI } from "@earendil-works/pi-tui";
 import { Spacer } from "@earendil-works/pi-tui";
 import type { BlobReader } from "./blobs.ts";
@@ -15,10 +15,12 @@ import { BranchSummaryMessageComponent } from "./components/branch-summary-messa
 import { CompactionSummaryMessageComponent } from "./components/compaction-summary-message.ts";
 import { CustomMessageComponent } from "./components/custom-message.ts";
 import { SkillInvocationMessageComponent } from "./components/skill-invocation-message.ts";
+import { ThemedText } from "./components/themed-text.ts";
 import { ToolExecutionComponent } from "./components/tool-execution.ts";
 import { UserMessageComponent } from "./components/user-message.ts";
 import { parseSkillBlock } from "./skill-block.ts";
 import type { RenderState } from "./state.ts";
+import { theme } from "./theme/theme.ts";
 import { withBuiltInRenderers } from "./tools/renderers/index.ts";
 import type { TruncationResult } from "./tools/truncate.ts";
 
@@ -90,6 +92,7 @@ export class TranscriptView {
 	private readonly expandables = new Set<ExpandableComponent>();
 	private readonly padComponents = new Set<OutputPadComponent>();
 	private readonly assistants = new Set<AssistantMessageComponent>();
+	private cacheWarmingNotice: { component: ThemedText; total: { cost: number }; note?: string } | undefined;
 	private live: LiveMessage | undefined;
 
 	constructor(options: TranscriptOptions) {
@@ -191,6 +194,7 @@ export class TranscriptView {
 		this.expandables.clear();
 		this.padComponents.clear();
 		this.assistants.clear();
+		this.cacheWarmingNotice = undefined;
 		this.live = undefined;
 		this.processedEntries = 0;
 	}
@@ -277,10 +281,35 @@ export class TranscriptView {
 				// An extension's entry renderer is a server-side function and does not cross the wire; without one the
 				// interactive mode draws nothing either.
 				return;
+			case "notice":
+				this.addNotice(entry.notice);
+				return;
 			case "thinking_level_change":
 			case "model_change":
 				return;
 		}
+	}
+
+	private addNotice(notice: WireNotice): void {
+		if (notice.kind === "cache_warm") {
+			// Back-to-back warms collapse into one line with the cumulative cost, as in the interactive mode.
+			const previous = this.cacheWarmingNotice;
+			if (previous && this.container.children.at(-1) === previous.component && previous.note === notice.note) {
+				previous.total.cost += notice.cost;
+				previous.component.invalidate();
+				this.ui.requestRender();
+				return;
+			}
+			const total = { cost: notice.cost };
+			const note = notice.note;
+			const component = new ThemedText(() => theme.fg("dim", formatCacheWarmingUsage(total.cost, note)), 1, 0);
+			this.cacheWarmingNotice = { component, total, ...(note === undefined ? {} : { note }) };
+			this.container.addChild(new Spacer(1));
+			this.container.addChild(component);
+			return;
+		}
+		this.container.addChild(new Spacer(1));
+		this.container.addChild(new ThemedText(() => theme.fg("warning", notice.text), 1, 0));
 	}
 
 	/** Draws one message by role; tool results update the row of the call they answer. */
@@ -656,4 +685,10 @@ function assistantErrorText(message: AssistantMessage): string | undefined {
 /** Stands in for the result of a call whose turn failed before the tool ever ran. */
 function errorResult(): WireToolResult {
 	return { content: [], isError: true };
+}
+
+function formatCacheWarmingUsage(totalCost: number, note?: string): string {
+	const noteText = note ? ` (${note})` : "";
+	const cost = totalCost.toFixed(6).replace(/(\.\d{3}\d*?)0+$/, "$1");
+	return `Cache warmed${noteText}: $${cost}`;
 }
