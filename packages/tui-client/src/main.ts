@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type {
@@ -14,6 +14,7 @@ import type {
 	ServerRecord,
 	SettingChange,
 	SlashCommand,
+	StartupState,
 	WireQuietStartup,
 	WireSettings,
 	WorkingIndicatorOptions,
@@ -30,6 +31,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { AuthFlow } from "./auth-flow.ts";
 import { BlobReader } from "./blobs.ts";
+import { reportBug } from "./bug-report-flow.ts";
 import { type ChatViewport, createChatViewport } from "./chat-viewport.ts";
 import { AttachClient, type ClientIdentity, type RequestOptions } from "./client.ts";
 import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "./clipboard.ts";
@@ -46,6 +48,13 @@ import {
 	type StatusIndicator,
 	WorkingStatusIndicator,
 } from "./components/status-indicator.ts";
+import { crashLogPath, findExtensionStackMatches, formatCrashExtensionHint, recordCrash } from "./crash-log.ts";
+import {
+	crashExtensionSources,
+	formatCrashReportInstructions,
+	formatResumeCommand,
+	isDeadTerminalError,
+} from "./crash-notice.ts";
 import { ClientEditor } from "./editor.ts";
 import {
 	closeExtensionUIDialogs,
@@ -99,6 +108,9 @@ const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_BUSY = 2;
 const EXIT_PROTOCOL = 3;
+const EXIT_TERMINAL_LOST = 129;
+const TERMINAL_LOST_EXIT_TIMEOUT_MS = 5000;
+const APP_NAME = "pi";
 
 /**
  * Runs one attachment until the user detaches or the server ends it. Returns the process exit code: 0 for a
@@ -107,6 +119,9 @@ const EXIT_PROTOCOL = 3;
 export async function runAttachedClient(options: RunAttachedClientOptions): Promise<number> {
 	initTheme(undefined, false);
 	if (options.agentDir !== undefined) setCustomThemesDir(join(options.agentDir, "themes"));
+	const agentDir = options.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+	const crashPath = crashLogPath(agentDir);
+	const terminal = options.terminal ?? new ProcessTerminal();
 	const client = new AttachClient({
 		socketPath: options.socketPath,
 		client: options.client ?? { name: "pi attach", version: "0" },
@@ -116,18 +131,31 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	const ended = new Promise<void>((resolve) => {
 		finish = resolve;
 	});
+	let tuiStarted = false;
+	let terminalStopped = false;
+	let finalized = false;
+	let localDetach = false;
+	let detachRequested = false;
+	let isShuttingDown = false;
+	let terminalLost = false;
+	let crashHandled = false;
+	let resumeHintPrinted = false;
+	let fullscreenExitOutput: WireSettings["fullscreenExitOutput"] = "transcript";
+	let cachedStartupState: StartupState | undefined;
+	const signalCleanupHandlers: Array<() => void> = [];
 
 	const tui = createInteractiveTui({
 		tuiMode: options.tuiMode,
 		showHardwareCursor: options.showHardwareCursor ?? false,
 		logDirectory: options.logDirectory,
-		terminal: options.terminal ?? new ProcessTerminal(),
+		terminal,
 		onRightClickPaste: () => {
 			void pasteFromClipboard();
 		},
 		fullscreenCopyOnSelect: options.fullscreenCopyOnSelect,
 		fullscreenWheelScrollLines: options.fullscreenWheelScrollLines,
 	});
+	tui.setSuspendSignalHandler(suspendClient);
 	const transcript = new Container();
 	const extensionStatus = new Container();
 	const widgetsAbove = new ExtensionWidgetContainer();
@@ -185,8 +213,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				void pasteFromClipboard();
 			},
 			onDetach: () => {
-				client.close();
-				finish?.();
+				detachClient();
 			},
 			onRestoreQueues: (restoreOptions) => {
 				void restoreQueues(restoreOptions).catch((error: unknown) => {
@@ -243,6 +270,17 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		updateBorderColor(client.current?.session.thinkingLevel ?? "off");
 		tui.requestRender();
 	});
+	const addRegularRoot = (root: Container): void => {
+		root.addChild(startup.container);
+		root.addChild(widgetsAbove);
+		root.addChild(transcript);
+		root.addChild(new Spacer(1));
+		root.addChild(liveArea);
+		root.addChild(editor);
+		root.addChild(widgetsBelow);
+		root.addChild(extensionStatus);
+		root.addChild(footer);
+	};
 	let chatViewport: ChatViewport | undefined;
 	if (isViewportTUI(tui)) {
 		// The fullscreen renderer shows a scrollable transcript above a docked input area instead of the main-screen
@@ -265,15 +303,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		tui.setLayoutRoot(chatViewport.root);
 	} else {
 		const root = new Container();
-		root.addChild(startup.container);
-		root.addChild(widgetsAbove);
-		root.addChild(transcript);
-		root.addChild(new Spacer(1));
-		root.addChild(liveArea);
-		root.addChild(editor);
-		root.addChild(widgetsBelow);
-		root.addChild(extensionStatus);
-		root.addChild(footer);
+		addRegularRoot(root);
 		tui.addChild(root);
 	}
 	tui.setFocus(editor);
@@ -353,6 +383,16 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			),
 		login: (providerRef) => auth.login(providerRef),
 		logout: () => auth.logout(),
+		bugReport: (hint) =>
+			reportBug(
+				{
+					tui,
+					call,
+					status: addNote,
+					error: (message) => addNote(`Error: ${message}`),
+				},
+				hint,
+			),
 		afterReload: async () => {
 			keybindings.reload();
 			try {
@@ -368,8 +408,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			tui.requestRender();
 		},
 		detach: () => {
-			client.close();
-			finish?.();
+			detachClient();
 		},
 	};
 	const slots: ExtensionUISlots = {
@@ -659,7 +698,9 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	async function refreshStartup(): Promise<void> {
 		try {
 			const state = await host.call({ type: "get_startup" });
-			startup.render(state, {
+			const crash = state.crash ?? cachedStartupState?.crash;
+			cachedStartupState = crash === undefined ? state : { ...state, crash };
+			startup.render(cachedStartupState, {
 				version: serverVersion,
 				quietStartup: currentQuietStartup,
 				cwd: client.current?.session.session.cwd ?? options.cwd,
@@ -722,6 +763,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		editor.setPaddingX(settings.editorPaddingX);
 		editor.setAutocompleteMaxVisible(settings.autocompleteMaxVisible);
 		currentQuietStartup = settings.quietStartup;
+		fullscreenExitOutput = settings.fullscreenExitOutput;
 		tui.setShowHardwareCursor(settings.showHardwareCursor);
 		tui.setClearOnShrink(settings.clearOnShrink);
 		chatViewport?.transcript.setScrollbar(settings.fullscreenScrollbar);
@@ -771,6 +813,9 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				break;
 			case "fullscreen_wheel_scroll_lines":
 				if (tui.mode === "fullscreen") tui.setWheelScrollLines(change.value);
+				break;
+			case "fullscreen_exit_output":
+				fullscreenExitOutput = change.value;
 				break;
 			case "tui_mode":
 				if (change.value !== tui.mode) {
@@ -833,6 +878,207 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			}
 		});
 	});
+	/** Marks an operator-initiated detach, closes the socket, and lets quit paths print the resume hint. */
+	function detachClient(): void {
+		if (detachRequested) return;
+		detachRequested = true;
+		localDetach = true;
+		client.close();
+		finish?.();
+	}
+
+	/** Ends the attachment exactly once: restores the terminal, removes process handlers, and prints exit output. */
+	function finalizeExit(): void {
+		if (finalized) return;
+		finalized = true;
+		unregisterProcessHandlers();
+		try {
+			disposeClientResources();
+		} catch {}
+		stopClientTui();
+		printResumeHint();
+	}
+
+	/** The resume command printed after a normal detach so the user can find the session again. */
+	function printResumeHint(): void {
+		if (resumeHintPrinted || !localDetach || crashHandled || terminalLost || !process.stdout.isTTY) return;
+		resumeHintPrinted = true;
+		const session = client.current?.session.session;
+		if (!session) return;
+		const resume = formatResumeCommand(session);
+		if (resume === undefined) return;
+		process.stdout.write(`${theme.fg("dim", "To resume this session:")}\n${resume}\n`);
+	}
+
+	/** Stops the active renderer, dumping the folded transcript when fullscreen exit output asks for it. */
+	function stopClientTui(): void {
+		if (terminalStopped) return;
+		terminalStopped = true;
+		if (!tuiStarted) return;
+		try {
+			while (tui.hasOverlay()) tui.hideOverlay();
+		} catch {}
+		if (tui.mode === "fullscreen" && fullscreenExitOutput === "transcript") {
+			try {
+				tui.stop({ preserveScreen: true });
+				const exitTui = createInteractiveTui({
+					tuiMode: "regular",
+					showHardwareCursor: tui.getShowHardwareCursor(),
+					logDirectory: options.logDirectory,
+					terminal,
+				});
+				exitTui.setClearOnShrink(tui.getClearOnShrink());
+				const root = new Container();
+				addRegularRoot(root);
+				exitTui.addChild(root);
+				exitTui.renderNow();
+				exitTui.stop();
+			} catch {
+				// The terminal is already failing; exiting still has to finish.
+			}
+			return;
+		}
+		try {
+			tui.stop({ preserveScreen: tui.mode === "fullscreen" });
+		} catch {}
+	}
+
+	/** Releases resources shared by every exit path without touching the terminal. */
+	function disposeClientResources(): void {
+		try {
+			auth.close();
+		} catch {}
+		try {
+			themeController.dispose();
+		} catch {}
+		try {
+			indicatorComponent?.dispose();
+		} catch {}
+		indicatorComponent = undefined;
+	}
+
+	function crashVersion(): string {
+		return serverVersion.length > 0 ? serverVersion : (options.client?.version ?? "0");
+	}
+
+	function recordClientCrash(kind: "uncaught_exception" | "terminal_lost", error: unknown) {
+		const session = client.current?.session.session;
+		return recordCrash(
+			{
+				kind,
+				error,
+				sessionFile: session?.file,
+				cwd: session?.cwd ?? options.cwd,
+				version: crashVersion(),
+			},
+			crashPath,
+		);
+	}
+
+	function getCrashExtensionHint(error: Error): string | undefined {
+		try {
+			if (cachedStartupState === undefined) return undefined;
+			return formatCrashExtensionHint(
+				findExtensionStackMatches(error.stack, crashExtensionSources(cachedStartupState.extensions)),
+				APP_NAME,
+			);
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** Last-resort handler that restores the terminal and records an uncaught exception before exiting 1. */
+	function uncaughtCrash(error: Error): void {
+		if (crashHandled) return;
+		crashHandled = true;
+		if (isShuttingDown) {
+			exitCode = EXIT_FAILED;
+			finish?.();
+			return;
+		}
+		isShuttingDown = true;
+		try {
+			unregisterProcessHandlers();
+		} catch {}
+		try {
+			disposeClientResources();
+		} catch {}
+		stopClientTui();
+		process.stderr.write(`${APP_NAME} exiting due to uncaughtException:\n`);
+		process.stderr.write(`${error.stack ?? error.message}\n`);
+		const extensionHint = getCrashExtensionHint(error);
+		if (extensionHint !== undefined) process.stderr.write(`\n${extensionHint}\n`);
+		const recorded = recordClientCrash("uncaught_exception", error);
+		if (recorded !== undefined) {
+			process.stderr.write(`\n${formatCrashReportInstructions(recorded.sessionFile ?? undefined, APP_NAME)}\n`);
+		}
+		exitCode = EXIT_FAILED;
+		try {
+			client.close();
+		} catch {}
+		finalizeExit();
+		finish?.();
+	}
+
+	/** Records a lost terminal and exits 129 without drawing on the dead terminal. */
+	function handleTerminalLost(error: Error): void {
+		if (terminalLost) return;
+		terminalLost = true;
+		const timer = setTimeout(() => {
+			exitCode = EXIT_TERMINAL_LOST;
+			finish?.();
+		}, TERMINAL_LOST_EXIT_TIMEOUT_MS);
+		timer.unref?.();
+		if (isShuttingDown) return;
+		isShuttingDown = true;
+		recordClientCrash("terminal_lost", error);
+		try {
+			disposeClientResources();
+		} catch {}
+		terminalStopped = true;
+		exitCode = EXIT_TERMINAL_LOST;
+		try {
+			client.close();
+		} catch {}
+		finalizeExit();
+		finish?.();
+	}
+
+	/** Installs signal, terminal stream, and uncaught-exception handlers for the attachment's lifetime. */
+	function registerProcessHandlers(): void {
+		const signals: NodeJS.Signals[] = ["SIGTERM", "SIGHUP"];
+		if (process.platform === "win32") signals.push("SIGBREAK");
+		for (const signal of signals) {
+			const handler = (): void => {
+				if (isShuttingDown) return;
+				isShuttingDown = true;
+				client.close();
+				finish?.();
+			};
+			process.prependListener(signal, handler);
+			signalCleanupHandlers.push(() => process.off(signal, handler));
+		}
+		const terminalErrorHandler = (error: Error): void => {
+			if (!isDeadTerminalError(error)) throw error;
+			handleTerminalLost(error);
+		};
+		for (const stream of [process.stdin, process.stdout, process.stderr]) {
+			stream.on("error", terminalErrorHandler);
+			signalCleanupHandlers.push(() => stream.off("error", terminalErrorHandler));
+		}
+		const uncaughtExceptionHandler = (error: Error): void => {
+			uncaughtCrash(error);
+		};
+		process.prependListener("uncaughtException", uncaughtExceptionHandler);
+		signalCleanupHandlers.push(() => process.off("uncaughtException", uncaughtExceptionHandler));
+	}
+
+	/** Removes every process listener installed by registerProcessHandlers and the abort listener. */
+	function unregisterProcessHandlers(): void {
+		for (const cleanup of signalCleanupHandlers) cleanup();
+		signalCleanupHandlers.length = 0;
+	}
+
 	let closed = false;
 	client.onClose((close) => {
 		closed = true;
@@ -848,27 +1094,30 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				exitCode = EXIT_FAILED;
 			}
 		}
-		auth.close();
-		themeController.dispose();
-		indicatorComponent?.dispose();
-		indicatorComponent = undefined;
-		tui.stop();
+		finalizeExit();
 		finish?.();
 	});
-	options.signal?.addEventListener("abort", () => {
-		client.close();
-		finish?.();
-	});
+	const onAbort = (): void => {
+		detachClient();
+	};
+	options.signal?.addEventListener("abort", onAbort);
+	signalCleanupHandlers.push(() => options.signal?.removeEventListener("abort", onAbort));
+	registerProcessHandlers();
 
 	try {
 		await client.connect();
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		process.stderr.write(`${message}\n`);
+		finalizeExit();
 		return message.includes("refused the attach") ? EXIT_BUSY : EXIT_FAILED;
 	}
-	if (closed) return exitCode;
+	if (closed) {
+		finalizeExit();
+		return exitCode;
+	}
 	tui.start();
+	tuiStarted = true;
 	try {
 		const settings = await host.call({ type: "get_settings" });
 		applyInitialSettings(settings);
@@ -880,14 +1129,17 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		themeController.applyFromSettings();
 		await themeController.waitForTerminalColors();
 	}
-	if (closed) return exitCode;
+	if (closed) {
+		finalizeExit();
+		return exitCode;
+	}
 	void refreshStartup();
 	startupPrimed = true;
 	await primeCompletion();
 	completionPrimed = true;
 	scheduleFooterRefresh();
 	await ended;
-	tui.stop();
+	finalizeExit();
 	return exitCode;
 }
 

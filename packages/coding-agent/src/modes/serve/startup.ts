@@ -2,10 +2,13 @@
  * Builds the startup details a client renders in its header: loaded resources, model scope and
  * resource/runtime diagnostics.
  */
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import type { StartupDiagnostic, StartupResourceItem, StartupState } from "@earendil-works/pi-protocol";
+import { formatCrashExtensionHint } from "@earendil-works/pi-tui-client/crash-log";
+import { APP_NAME } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntimeDiagnostic } from "../../core/agent-session-services.ts";
+import { findExtensionStackMatches, takeUnnotifiedCrash } from "../../core/crash-log.ts";
 import type { ResourceDiagnostic } from "../../core/diagnostics.ts";
 import type { SourceInfo } from "../../core/source-info.ts";
 
@@ -13,7 +16,14 @@ function resourceItem(name: string, path: string, sourceInfo?: SourceInfo): Star
 	return {
 		name,
 		path,
-		...(sourceInfo ? { source: sourceInfo.source, scope: sourceInfo.scope } : {}),
+		...(sourceInfo
+			? {
+					source: sourceInfo.source,
+					scope: sourceInfo.scope,
+					...(sourceInfo.origin ? { origin: sourceInfo.origin } : {}),
+					...(sourceInfo.baseDir ? { baseDir: sourceInfo.baseDir } : {}),
+				}
+			: {}),
 	};
 }
 
@@ -35,6 +45,7 @@ export function buildStartupState(
 	session: AgentSession,
 	diagnostics: readonly AgentSessionRuntimeDiagnostic[],
 	modelFallbackMessage?: string,
+	agentDir?: string,
 ): StartupState {
 	const loader = session.resourceLoader;
 	const skillsResult = loader.getSkills();
@@ -64,6 +75,19 @@ export function buildStartupState(
 		...session.extensionRunner.getCommandDiagnostics().map((item) => diagnostic("extensions", item)),
 		...session.extensionRunner.getShortcutDiagnostics().map((item) => diagnostic("extensions", item)),
 	];
+	const crashRecord = agentDir ? takeUnnotifiedCrash(join(agentDir, "crashes.json")) : undefined;
+	const crash = crashRecord
+		? {
+				kind: crashRecord.kind,
+				message: crashRecord.message,
+				timestamp: crashRecord.timestamp,
+				extensionHint:
+					formatCrashExtensionHint(
+						findExtensionStackMatches(crashRecord.stack ?? undefined, extensionsResult.extensions),
+						APP_NAME,
+					) ?? undefined,
+			}
+		: undefined;
 	const allDiagnostics = [
 		...skillsResult.diagnostics.map((item) => diagnostic("skills", item)),
 		...promptsResult.diagnostics.map((item) => diagnostic("prompts", item)),
@@ -85,9 +109,15 @@ export function buildStartupState(
 		prompts: session.promptTemplates.map((prompt) =>
 			resourceItem(`/${prompt.name}`, prompt.filePath, prompt.sourceInfo),
 		),
-		extensions: extensions.map((extension) =>
-			resourceItem(extension.sourceInfo?.source ?? basename(extension.path), extension.path, extension.sourceInfo),
-		),
+		extensions: extensions.map((extension) => ({
+			...resourceItem(
+				extension.sourceInfo?.source ?? basename(extension.path),
+				extension.path,
+				extension.sourceInfo,
+			),
+			resolvedPath: extension.resolvedPath,
+		})),
 		diagnostics: allDiagnostics,
+		...(crash ? { crash } : {}),
 	};
 }

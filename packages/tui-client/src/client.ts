@@ -24,6 +24,7 @@ export interface ClientIdentity {
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 export interface RequestOptions {
+	/** Milliseconds before the request times out; 0 or less waits indefinitely. */
 	timeoutMs?: number;
 }
 
@@ -62,7 +63,7 @@ export class AttachClient {
 		{
 			resolve: (record: ResponseRecord) => void;
 			reject: (error: Error) => void;
-			timer: ReturnType<typeof setTimeout>;
+			timer?: ReturnType<typeof setTimeout>;
 		}
 	>();
 
@@ -114,10 +115,13 @@ export class AttachClient {
 		const id = `r${++this.commandCount}`;
 		const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 		return new Promise<ResponseRecord>((resolve, reject) => {
-			const timer = setTimeout(() => {
-				this.pendingRequests.delete(id);
-				reject(new Error(`no response to ${command.type} after ${timeoutMs}ms`));
-			}, timeoutMs);
+			const timer =
+				timeoutMs > 0
+					? setTimeout(() => {
+							this.pendingRequests.delete(id);
+							reject(new Error(`no response to ${command.type} after ${timeoutMs}ms`));
+						}, timeoutMs)
+					: undefined;
 			this.pendingRequests.set(id, { resolve, reject, timer });
 			this.write({ type: "command", id, command });
 		});

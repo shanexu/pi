@@ -154,6 +154,7 @@ function clientHost(client: AttachClient, sessionCommands: string[] = []): Comma
 		selectTree: async () => undefined,
 		login: async () => {},
 		logout: async () => {},
+		bugReport: async () => {},
 		detach: () => client.close(),
 	};
 }

@@ -2,6 +2,7 @@
  * Public surface of the pi wire protocol.
  */
 export * from "./auth.ts";
+export * from "./bug-report.ts";
 export * from "./commands.ts";
 export * from "./events.ts";
 export * from "./extension-ui.ts";

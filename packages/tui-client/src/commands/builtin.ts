@@ -34,7 +34,7 @@ export const CLIENT_SLASH_COMMANDS: ReadonlyArray<ClientSlashCommand> = [
 	{ name: "scoped-models", description: "Enable/disable models for Ctrl+P cycling", supported: true },
 	{ name: "import", description: "Import a JSONL session", supported: true },
 	{ name: "share", description: "Share session", supported: false },
-	{ name: "bug", description: "Report a bug", argumentHint: "<description>", supported: false },
+	{ name: "bug", description: "Report a bug", argumentHint: "<description>", supported: true },
 	{ name: "changelog", description: "Show changelog entries", supported: true },
 	{ name: "hotkeys", description: "Show all keyboard shortcuts", supported: true },
 	{ name: "fork", description: "Create a new fork from a previous user message", supported: true },

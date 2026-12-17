@@ -10,6 +10,10 @@ export interface StartupResourceItem {
 	/** Where the resource came from, such as a package source or "local". */
 	source?: string;
 	scope?: "user" | "project" | "temporary";
+	/** Resolved extension entry path, used to match crash stack frames. */
+	resolvedPath?: string;
+	origin?: "package" | "top-level";
+	baseDir?: string;
 }
 
 /** A problem found while loading resources or starting the runtime. */
@@ -27,6 +31,14 @@ export interface StartupModelScopeItem {
 	thinkingLevel?: ThinkingLevel;
 }
 
+/** A previous crash or lost terminal that the next client start announces once. */
+export interface StartupCrash {
+	kind: "uncaught_exception" | "fatal_error" | "terminal_lost";
+	message: string;
+	timestamp: string;
+	extensionHint?: string;
+}
+
 /** Everything the client needs to render the startup header and details. */
 export interface StartupState {
 	modelScope: StartupModelScopeItem[];
@@ -35,4 +47,5 @@ export interface StartupState {
 	prompts: StartupResourceItem[];
 	extensions: StartupResourceItem[];
 	diagnostics: StartupDiagnostic[];
+	crash?: StartupCrash;
 }

@@ -13,9 +13,7 @@ function packageExtension(source: string, baseDir: string, entry = "extensions/i
 		path: resolvedPath,
 		resolvedPath,
 		sourceInfo: {
-			path: resolvedPath,
 			source,
-			scope: "user",
 			origin: "package",
 			baseDir,
 		},
@@ -53,9 +51,7 @@ describe("extension crash attribution", () => {
 			path: `/plugins/${name}.ts`,
 			resolvedPath: `/plugins/${name}.ts`,
 			sourceInfo: {
-				path: `/plugins/${name}.ts`,
 				source: `/plugins/${name}.ts`,
-				scope: "user",
 				origin: "package",
 				baseDir: "/plugins",
 			},
@@ -77,9 +73,7 @@ describe("extension crash attribution", () => {
 			path: "/Users/reporter/.pi/agent/extensions/local memory/index.ts",
 			resolvedPath: "/Users/reporter/.pi/agent/extensions/local memory/index.ts",
 			sourceInfo: {
-				path: "/Users/reporter/.pi/agent/extensions/local memory/index.ts",
 				source: "local",
-				scope: "user",
 				origin: "top-level",
 				baseDir: "/Users/reporter/.pi/agent/extensions",
 			},

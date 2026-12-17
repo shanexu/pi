@@ -4,6 +4,12 @@
  */
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { WireAuthResult, WireLoginProvider, WireLogoutProvider } from "./auth.ts";
+import type {
+	WireBugReportContext,
+	WireBugReportDeliveryResult,
+	WireBugReportPrepared,
+	WireBugReportSummary,
+} from "./bug-report.ts";
 import type { Command, CommandType } from "./commands.ts";
 import type { WireCompactionResult } from "./events.ts";
 import type { FooterState } from "./footer.ts";
@@ -188,6 +194,11 @@ export interface CommandResultMap {
 	get_changelog: { markdown: string };
 	get_messages: WireMessages;
 	get_commands: WireCommands;
+	get_bug_report_context: WireBugReportContext;
+	summarize_bug_report: WireBugReportSummary;
+	abort_bug_report: undefined;
+	prepare_bug_report: WireBugReportPrepared;
+	deliver_bug_report: WireBugReportDeliveryResult;
 }
 
 /** The data type one command type answers with. */

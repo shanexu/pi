@@ -1,5 +1,4 @@
 import { spawn, spawnSync } from "node:child_process";
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -9,6 +8,7 @@ import { getAuthCredential } from "../../cli/auth-command.ts";
 import { getShareViewerUrl } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { exportSessionToJsonl } from "../../core/session-export.ts";
+import { createShareTrailingEntries } from "../../core/session-share.ts";
 import { BorderedLoader } from "./components/bordered-loader.ts";
 import { theme } from "./theme/theme.ts";
 
@@ -21,30 +21,7 @@ interface SessionShareContext {
 	showError: (message: string) => void;
 }
 
-/** Trailing `pi.share` entry carrying the system prompt and tool schemas for the session viewer. */
-export function createShareTrailingEntries(
-	session: AgentSession,
-	parentId: string | null,
-	timestamp: string,
-): object[] {
-	return [
-		{
-			type: "custom",
-			customType: "pi.share",
-			id: crypto.randomUUID().slice(0, 8),
-			parentId,
-			timestamp,
-			data: {
-				systemPrompt: session.state.systemPrompt,
-				tools: session.state.tools.map((tool) => ({
-					name: tool.name,
-					description: tool.description,
-					parameters: tool.parameters,
-				})),
-			},
-		},
-	];
-}
+export { createShareTrailingEntries } from "../../core/session-share.ts";
 
 /** Export the current branch with presentation metadata for Radius. */
 export function exportSessionForShare(filePath: string, session: AgentSession): void {

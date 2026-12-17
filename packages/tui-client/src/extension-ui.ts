@@ -41,16 +41,26 @@ export function confirmDialog(tui: TUI, title: string, message: string): Promise
 }
 
 /** Shows a single-choice dialog and resolves with the chosen option, or undefined when cancelled. */
-export function selectDialog(tui: TUI, title: string, options: string[]): Promise<string | undefined> {
+export function selectDialog(
+	tui: TUI,
+	title: string,
+	options: string[],
+	description?: string,
+): Promise<string | undefined> {
 	return openDialog(tui, undefined, blockedStatus("question", title), (finish) =>
-		selectComponent(tui, title, options, undefined, finish),
+		selectComponent(tui, title, options, undefined, finish, description),
 	).then((response) => ("value" in response ? response.value : undefined));
 }
 
 /** Shows a multi-line editor dialog and resolves with the entered text, or undefined when cancelled. */
-export function editorDialog(tui: TUI, title: string, prefill?: string): Promise<string | undefined> {
+export function editorDialog(
+	tui: TUI,
+	title: string,
+	prefill?: string,
+	description?: string,
+): Promise<string | undefined> {
 	return openDialog(tui, undefined, blockedStatus("question", title), (finish) =>
-		editorComponent(tui, title, prefill, finish),
+		editorComponent(tui, title, prefill, finish, description),
 	).then((response) => ("value" in response ? response.value : undefined));
 }
 
@@ -144,13 +154,14 @@ function selectComponent(
 	options: string[],
 	timeout: number | undefined,
 	finish: (response: ExtensionUIResponse) => void,
+	description?: string,
 ): Component & { dispose?: () => void } {
 	return new ExtensionSelectorComponent(
 		title,
 		options,
 		(option) => finish({ value: option }),
 		() => finish({ cancelled: true }),
-		{ tui, timeout },
+		{ tui, timeout, ...(description === undefined ? {} : { description }) },
 	);
 }
 
@@ -194,6 +205,7 @@ function editorComponent(
 	title: string,
 	prefill: string | undefined,
 	finish: (response: ExtensionUIResponse) => void,
+	description?: string,
 ): Component & { dispose?: () => void } {
 	return new ExtensionEditorComponent(
 		tui,
@@ -202,6 +214,7 @@ function editorComponent(
 		prefill,
 		(value) => finish({ value }),
 		() => finish({ cancelled: true }),
+		description === undefined ? undefined : { description },
 	);
 }
 

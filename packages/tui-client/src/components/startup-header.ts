@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, relative } from "node:path";
 import type { StartupDiagnostic, StartupResourceItem, StartupState } from "@earendil-works/pi-protocol";
 import { Container, Spacer } from "@earendil-works/pi-tui";
+import { formatCrashStartupNotice } from "../crash-notice.ts";
 import type { AppKeybinding } from "../keybindings.ts";
 import { theme } from "../theme/theme.ts";
 import { formatKeyText, keyHint, keyText, rawKeyHint } from "./keybinding-hints.ts";
@@ -114,6 +115,7 @@ export class StartupHeader {
 		if (showDetails && state.modelScope.length > 0) this.addModelScope(state, showHeader);
 		if (showDetails) this.addResources(state, options.cwd);
 		this.addDiagnostics(state, options.cwd);
+		this.addCrashNotice(state);
 	}
 
 	/** Sets the expansion of the header and every loaded resource section. */
@@ -216,6 +218,18 @@ export class StartupHeader {
 		const notice = theme.fg("dim", `Model scope: ${models}${cycleHint}`);
 		if (!showHeader) return;
 		this.container.addChild(new ThemedText(() => notice, 1, 0));
+		this.container.addChild(new Spacer(1));
+	}
+
+	private addCrashNotice(state: StartupState): void {
+		const crash = state.crash;
+		if (!crash) return;
+		const notice = formatCrashStartupNotice(crash, "pi");
+		const text =
+			crash.extensionHint === undefined
+				? theme.fg("warning", notice)
+				: `${theme.fg("warning", notice)}\n${theme.fg("warning", crash.extensionHint)}`;
+		this.container.addChild(new ThemedText(() => text, 1, 0));
 		this.container.addChild(new Spacer(1));
 	}
 

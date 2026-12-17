@@ -43,6 +43,8 @@ export interface CommandHost {
 	logout(): Promise<void>;
 	/** Re-applies client-local state (keybindings, settings, themes) after the session reloaded. */
 	afterReload?(): Promise<void> | void;
+	/** Runs `/bug`: collects a report description and delivers it through the session server. */
+	bugReport(hint?: string): Promise<void>;
 	/** Ends this attach; the session server keeps running. */
 	detach(): void;
 }

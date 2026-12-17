@@ -3,6 +3,8 @@
  * the outcome shapes the transports translate into responses.
  */
 
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { WireTrustState } from "@earendil-works/pi-protocol";
 import { afterEach, describe, expect, it } from "vitest";
@@ -93,6 +95,35 @@ describe("dispatchCommand", () => {
 		});
 	});
 
+	it("reports an unnotified crash once in get_startup", async () => {
+		harness = await createHarness();
+		writeFileSync(
+			join(harness.tempDir, "crashes.json"),
+			JSON.stringify([
+				{
+					timestamp: new Date().toISOString(),
+					version: "test",
+					kind: "uncaught_exception",
+					message: "boom",
+					stack: null,
+					sessionFile: null,
+					cwd: "/tmp",
+				},
+			]),
+		);
+		const ctx = context(harness);
+
+		const first = await dispatchCommand(ctx, { id: "startup-1", type: "get_startup" });
+		expect(first.kind).toBe("reply");
+		if (first.kind !== "reply") return;
+		expect(first.data).toMatchObject({ crash: { kind: "uncaught_exception", message: "boom" } });
+
+		const second = await dispatchCommand(ctx, { id: "startup-2", type: "get_startup" });
+		expect(second.kind).toBe("reply");
+		if (second.kind !== "reply") return;
+		expect((second.data as { crash?: unknown }).crash).toBeUndefined();
+	});
+
 	it("answers a reply command with its data", async () => {
 		harness = await createHarness();
 
@@ -174,6 +205,62 @@ describe("dispatchCommand", () => {
 		expect(outcome.kind).toBe("reply");
 		if (outcome.kind !== "reply") return;
 		expect((outcome.data as { markdown: string }).markdown).toContain("#");
+	});
+
+	it("prepares a bug report, archives it, and clears the crash log", async () => {
+		harness = await createHarness();
+		const crashPath = join(harness.tempDir, "crashes.json");
+		writeFileSync(
+			crashPath,
+			JSON.stringify([
+				{
+					timestamp: new Date().toISOString(),
+					version: "test",
+					kind: "uncaught_exception",
+					message: "boom",
+					stack: null,
+					sessionFile: null,
+					cwd: "/tmp",
+				},
+			]),
+		);
+		const ctx = context(harness);
+
+		const contextOutcome = await dispatchCommand(ctx, { id: "bug-context", type: "get_bug_report_context" });
+		expect(contextOutcome.kind).toBe("reply");
+		if (contextOutcome.kind !== "reply") return;
+		expect(contextOutcome.data).toMatchObject({ crashes: 1 });
+
+		const prepared = await dispatchCommand(ctx, {
+			id: "bug-prepare",
+			type: "prepare_bug_report",
+			hint: "editor froze",
+			includeSession: false,
+			includeSummary: false,
+		});
+		expect(prepared.kind).toBe("reply");
+		if (prepared.kind !== "reply") return;
+		const reportId = (prepared.data as { id: string }).id;
+
+		const delivered = await dispatchCommand(ctx, {
+			id: "bug-deliver",
+			type: "deliver_bug_report",
+			reportId,
+			delivery: "zip",
+		});
+		expect(delivered.kind).toBe("reply");
+		if (delivered.kind !== "reply") return;
+		const result = delivered.data as { kind: string; id: string; path: string };
+		expect(result.kind).toBe("zip");
+		expect(result.id).toBe(reportId);
+		expect(existsSync(result.path)).toBe(true);
+		try {
+			expect(existsSync(crashPath)).toBe(false);
+			const entries = harness.session.sessionManager.getEntries();
+			expect(entries.some((entry) => entry.type === "custom" && entry.customType === "pi.bug-report")).toBe(true);
+		} finally {
+			rmSync(result.path, { force: true });
+		}
 	});
 
 	it("answers get_available_models and rejects an unknown set_model", async () => {

@@ -1,0 +1,206 @@
+/**
+ * On-disk record of recent crashes and terminal losses. Shared by the interactive mode and the attached
+ * client so both read and write the same `crashes.json` in the agent directory.
+ */
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export interface CrashRecord {
+	timestamp: string;
+	version: string;
+	/** `terminal_lost`: pi exited because its terminal went away. Not a pi bug; recorded so the next start can say why pi disappeared. */
+	kind: "uncaught_exception" | "fatal_error" | "terminal_lost";
+	message: string;
+	stack: string | null;
+	sessionFile: string | null;
+	cwd: string;
+	notified?: boolean;
+}
+
+export interface CrashExtensionSource {
+	path: string;
+	resolvedPath: string;
+	sourceInfo: {
+		origin: "package" | "top-level";
+		source: string;
+		baseDir?: string;
+	};
+}
+
+const MAX_CRASH_RECORDS = 5;
+const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+
+/** Location of the crash log inside an agent directory. */
+export function crashLogPath(agentDir: string): string {
+	return join(agentDir, "crashes.json");
+}
+
+export function readCrashLog(path: string): CrashRecord[] {
+	try {
+		const records: unknown = JSON.parse(readFileSync(path, "utf8"));
+		return Array.isArray(records)
+			? records.filter(
+					(record): record is CrashRecord =>
+						typeof record === "object" &&
+						record !== null &&
+						typeof (record as CrashRecord).timestamp === "string" &&
+						typeof (record as CrashRecord).message === "string",
+				)
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+function writeCrashLog(records: readonly CrashRecord[], path: string): void {
+	mkdirSync(dirname(path), { recursive: true });
+	writeFileSync(path, `${JSON.stringify(records, null, 2)}\n`);
+}
+
+function isSyntheticPath(path: string): boolean {
+	return path.startsWith("builtin:") || path.startsWith("<");
+}
+
+function normalizeStackPath(value: string): string {
+	return value.replace(/\\/g, "/").replace(/\/+$/u, "");
+}
+
+function stackContainsPath(stack: string, targetPath: string, includeDescendants: boolean): boolean {
+	const target = normalizeStackPath(targetPath);
+	if (!target || isSyntheticPath(target)) return false;
+	const caseInsensitive = /^[a-z]:\//iu.test(target);
+	const haystack = caseInsensitive ? stack.toLowerCase() : stack;
+	const needle = caseInsensitive ? target.toLowerCase() : target;
+	if (includeDescendants) return haystack.includes(`${needle}/`);
+
+	let index = haystack.indexOf(needle);
+	while (index !== -1) {
+		const next = haystack[index + needle.length];
+		if (next === undefined || next === ":" || next === ")" || /\s/u.test(next)) return true;
+		index = haystack.indexOf(needle, index + needle.length);
+	}
+	return false;
+}
+
+/** Find loaded extensions with source files in a stack trace. */
+export function findExtensionStackMatches(
+	stack: string | undefined,
+	extensions: readonly CrashExtensionSource[],
+): string[] {
+	if (!stack) return [];
+	const normalizedStack = stack
+		.split("\n")
+		.slice(1)
+		.filter((line) => /^\s+at\s/u.test(line))
+		.map((line) => {
+			try {
+				return decodeURI(line);
+			} catch {
+				return line;
+			}
+		})
+		.join("\n")
+		.replace(/\\/g, "/");
+	const matches: string[] = [];
+	const seen = new Set<string>();
+
+	for (const extension of extensions) {
+		const resolvedPath = normalizeStackPath(extension.resolvedPath);
+		const singleFilePackage =
+			extension.sourceInfo.origin === "package" &&
+			!/^(?:npm:|git:|https?:\/\/|ssh:\/\/)/u.test(extension.sourceInfo.source) &&
+			/\.[cm]?[jt]s$/u.test(extension.sourceInfo.source);
+		const packageRoot =
+			extension.sourceInfo.origin === "package" && !singleFilePackage && extension.sourceInfo.baseDir
+				? extension.sourceInfo.baseDir
+				: undefined;
+		const slashIndex = resolvedPath.lastIndexOf("/");
+		const directoryEntry = /\/index\.[cm]?[jt]s$/u.test(resolvedPath);
+		const matched = packageRoot
+			? stackContainsPath(normalizedStack, packageRoot, true)
+			: directoryEntry && slashIndex !== -1
+				? stackContainsPath(normalizedStack, resolvedPath.slice(0, slashIndex), true)
+				: stackContainsPath(normalizedStack, resolvedPath, false);
+		if (!matched) continue;
+
+		const label =
+			extension.sourceInfo.origin === "package" && extension.sourceInfo.source
+				? extension.sourceInfo.source
+				: extension.path;
+		if (!seen.has(label)) {
+			seen.add(label);
+			matches.push(label);
+		}
+	}
+	return matches;
+}
+
+/** Best-effort persistence for callers that are already crashing. */
+export function recordCrash(
+	crash: {
+		kind: CrashRecord["kind"];
+		error: unknown;
+		sessionFile?: string;
+		cwd: string;
+		version: string;
+	},
+	path: string,
+): CrashRecord | undefined {
+	try {
+		const { error } = crash;
+		const record: CrashRecord = {
+			timestamp: new Date().toISOString(),
+			version: crash.version,
+			kind: crash.kind,
+			message: error instanceof Error ? error.message || error.name : String(error),
+			stack: error instanceof Error && error.stack ? error.stack : null,
+			sessionFile: crash.sessionFile ?? null,
+			cwd: crash.cwd,
+		};
+		writeCrashLog([...readCrashLog(path), record].slice(-MAX_CRASH_RECORDS), path);
+		return record;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Hint naming loaded extensions whose files appear in a crash stack. */
+export function formatCrashExtensionHint(extensionMatches: readonly string[], appName = "pi"): string | undefined {
+	if (extensionMatches.length === 0) return undefined;
+	const quoted = extensionMatches.map((match) => `\`${match}\``);
+	const labels =
+		quoted.length === 1
+			? quoted[0]
+			: quoted.length === 2
+				? quoted.join(" and ")
+				: `${quoted.slice(0, -1).join(", ")}, and ${quoted[quoted.length - 1]}`;
+	const noun = extensionMatches.length === 1 ? "extension" : "extensions";
+	const pronoun = extensionMatches.length === 1 ? "it" : "them";
+	return `A stack frame came from loaded ${noun} ${labels}, which may be involved. Try disabling ${pronoun} with \`${appName} config\`, or run \`${appName} -ne\` to confirm.`;
+}
+
+/** Return the newest recent crash, marking pending records as announced. */
+export function takeUnnotifiedCrash(path: string, now = Date.now()): CrashRecord | undefined {
+	const records = readCrashLog(path);
+	const crash = [...records]
+		.reverse()
+		.find((record) => !record.notified && now - Date.parse(record.timestamp) <= MAX_AGE);
+	if (!crash) return undefined;
+	try {
+		writeCrashLog(
+			records.map((record) => (record.notified ? record : { ...record, notified: true })),
+			path,
+		);
+	} catch {
+		// Showing the notice again is harmless.
+	}
+	return crash;
+}
+
+export function clearCrashLog(path: string): void {
+	try {
+		rmSync(path, { force: true });
+	} catch {
+		// The records can be attached again if cleanup fails.
+	}
+}

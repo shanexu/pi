@@ -89,6 +89,19 @@ export type Command =
 	// Messages
 	| { id?: string; type: "get_messages" }
 	// Commands available for invocation via prompt
-	| { id?: string; type: "get_commands" };
+	| { id?: string; type: "get_commands" }
+	// Bug report
+	| { id?: string; type: "get_bug_report_context" }
+	| { id?: string; type: "summarize_bug_report"; abortId: string; hint?: string }
+	| { id?: string; type: "abort_bug_report"; abortId: string }
+	| {
+			id?: string;
+			type: "prepare_bug_report";
+			hint?: string;
+			includeSession: boolean;
+			includeSummary: boolean;
+			summary?: string;
+	  }
+	| { id?: string; type: "deliver_bug_report"; reportId: string; delivery: "upload" | "zip" };
 
 export type CommandType = Command["type"];

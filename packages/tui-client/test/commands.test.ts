@@ -16,6 +16,7 @@ interface FakeHost extends CommandHost {
 	modelSearches: Array<string | undefined>;
 	opened: string[];
 	authActions: string[];
+	bugReports: Array<string | undefined>;
 }
 
 /** A host that records what the command layer asked for and answers from `data`. */
@@ -32,6 +33,7 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 		modelSearches: [],
 		opened: [],
 		authActions: [],
+		bugReports: [],
 		call: async <K extends CommandType>(command: CommandFor<K>) => {
 			calls.push(command);
 			if (data[command.type] === "fail") {
@@ -94,6 +96,9 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 		logout: async () => {
 			host.authActions.push("logout");
 		},
+		bugReport: async (hint) => {
+			host.bugReports.push(hint);
+		},
 		detach: () => {
 			host.detached = true;
 		},
@@ -135,7 +140,16 @@ describe("executeCommand", () => {
 		expect(outcome.kind).toBe("handled");
 		const text = outcome.kind === "handled" ? (outcome.text ?? "") : "";
 		expect(text).toContain("/model");
-		expect(text).toContain("Not in the attached client yet: /share, /bug");
+		expect(text).toContain("Not in the attached client yet: /share");
+	});
+
+	it("runs /bug through the host", async () => {
+		const host = fakeHost();
+		await expect(executeCommand(parseCommandInput("/bug"), host)).resolves.toEqual({ kind: "handled" });
+		await expect(executeCommand(parseCommandInput("/bug editor froze"), host)).resolves.toEqual({
+			kind: "handled",
+		});
+		expect(host.bugReports).toEqual([undefined, "editor froze"]);
 	});
 
 	it("renders an unsupported built-in instead of prompting", async () => {
@@ -414,6 +428,7 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 		const supported = new Set(CLIENT_SLASH_COMMANDS.filter((command) => command.supported).map((c) => c.name));
 		expect([...supported].sort()).toEqual(
 			[
+				"bug",
 				"changelog",
 				"clone",
 				"compact",

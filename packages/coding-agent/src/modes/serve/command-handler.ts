@@ -26,6 +26,7 @@ import {
 import { getUsageCostBreakdown } from "../../core/usage-totals.ts";
 import { normalizeChangelogLinks, parseChangelog } from "../../utils/changelog.ts";
 import type { ServerAuth } from "./auth.ts";
+import { handleBugReportCommand } from "./bug-report.ts";
 import { buildFooterState } from "./footer.ts";
 import {
 	applyScopedModelsChange,
@@ -166,6 +167,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 					session,
 					ctx.runtimeHost.takeUnreportedDiagnostics(),
 					ctx.runtimeHost.modelFallbackMessage,
+					ctx.runtimeHost.services.agentDir,
 				),
 			);
 		}
@@ -562,6 +564,17 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 		// =================================================================
 		// Commands (available for invocation via prompt)
 		// =================================================================
+
+		// =================================================================
+		// Bug report
+		// =================================================================
+
+		case "get_bug_report_context":
+		case "summarize_bug_report":
+		case "abort_bug_report":
+		case "prepare_bug_report":
+		case "deliver_bug_report":
+			return handleBugReportCommand(ctx, command);
 
 		case "get_commands": {
 			const commands: SlashCommand[] = [];

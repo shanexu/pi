@@ -98,6 +98,26 @@ describe("StartupHeader", () => {
 		expect(text).toContain("fallback model");
 	});
 
+	it("shows the previous crash notice and extension hint even with quiet startup", () => {
+		const header = new StartupHeader();
+		header.render(
+			startup({
+				crash: {
+					kind: "uncaught_exception",
+					message: "boom",
+					timestamp: "2026-01-01T00:00:00.000Z",
+					extensionHint: "A stack frame came from loaded extension `bad-ext`.",
+				},
+			}),
+			{ version: "1.2.3", quietStartup: true, cwd: "/workspace" },
+		);
+
+		const text = render(header);
+		expect(text).toContain("pi crashed on");
+		expect(text).toContain("Run /bug to report it; the crash details are attached automatically.");
+		expect(text).toContain("loaded extension `bad-ext`");
+	});
+
 	it("shows scoped models with thinking levels and the cycle hint", () => {
 		const header = new StartupHeader();
 		header.render(

@@ -13,6 +13,7 @@ import type { AgentSessionEvent } from "../../src/core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../src/core/agent-session-runtime.ts";
 import { BlobStore } from "../../src/core/blob-store.ts";
 import type { ExtensionError, ExtensionUIContext } from "../../src/core/extensions/index.ts";
+import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { SessionServer } from "../../src/modes/serve/session-server.ts";
 import { type SocketServer, startSocketServer } from "../../src/modes/serve/socket-transport.ts";
 
@@ -35,7 +36,7 @@ const assistant: AgentMessage = {
 };
 
 /** A session that records prompts and hands the test its event channel. */
-function fakeRuntime(): {
+function fakeRuntime(fullscreenExitOutput: "transcript" | "resume-hint" = "transcript"): {
 	runtime: AgentSessionRuntime;
 	emit: (event: AgentSessionEvent) => void;
 	prompts: string[];
@@ -51,6 +52,9 @@ function fakeRuntime(): {
 		sessionFile: "/tmp/session-1.jsonl",
 		model: { provider: "test", id: "test-model" },
 		thinkingLevel: "off",
+		steeringMode: "all",
+		followUpMode: "all",
+		settingsManager: SettingsManager.inMemory({ fullscreenExitOutput }),
 		isStreaming: false,
 		state: { model: { provider: "test", id: "test-model", reasoning: false } },
 		autoCompactionEnabled: false,
@@ -209,6 +213,44 @@ describe("attach client over a socket", () => {
 		await waitFor(() => terminal.getViewport().join("\n").includes("test-model"));
 		abort.abort();
 		await expect(exiting).resolves.toBe(0);
+		expect(terminal.getViewport().join("\n")).toContain("test-model");
+	});
+
+	it("leaves the alt screen without dumping the transcript when fullscreenExitOutput is resume-hint", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "pi-attach-"));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const socketPath = join(dir, "session.sock");
+		const { runtime } = fakeRuntime("resume-hint");
+		const server = new SessionServer({
+			runtimeHost: runtime,
+			server: { name: "pi", version: "test" },
+			blobs: new BlobStore(join(dir, "blobs")),
+		});
+		const socketServer: SocketServer = await startSocketServer({
+			socketPath,
+			onConnection: (connection) => {
+				server.attach(connection);
+				return (line) => server.receive(line);
+			},
+		});
+		cleanups.push(() => socketServer.close());
+		cleanups.push(() => server.dispose());
+
+		const terminal = new VirtualTerminal(100, 40);
+		const abort = new AbortController();
+		const exiting = runAttachedClient({
+			socketPath,
+			cwd: "/tmp",
+			tuiMode: "fullscreen",
+			logDirectory: dir,
+			terminal,
+			signal: abort.signal,
+			client: { name: "attach-test", version: "0" },
+		});
+		await waitFor(() => terminal.getViewport().join("\n").includes("test-model"));
+		abort.abort();
+		await expect(exiting).resolves.toBe(0);
+		expect(terminal.getViewport().join("\n")).not.toContain("test-model");
 	});
 
 	it("draws an extension error with its stack in the transcript", async () => {

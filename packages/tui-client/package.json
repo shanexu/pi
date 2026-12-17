@@ -61,6 +61,11 @@
 			"types": "./dist/model-catalog-refresh.d.ts",
 			"import": "./dist/model-catalog-refresh.js"
 		},
+		"./crash-log": {
+			"source": "./src/crash-log.ts",
+			"types": "./dist/crash-log.d.ts",
+			"import": "./dist/crash-log.js"
+		},
 		"./external-editor": {
 			"source": "./src/external-editor.ts",
 			"types": "./dist/external-editor.d.ts",
