@@ -20,6 +20,7 @@ import type {
 } from "./session.ts";
 import type { WireSettings, WireThemeState } from "./settings.ts";
 import type { SlashCommand } from "./slash-command.ts";
+import type { StartupState } from "./startup.ts";
 import type { WireTrustState } from "./trust.ts";
 
 export type { WireModel } from "./model.ts";
@@ -140,6 +141,7 @@ export interface CommandResultMap {
 	new_session: WireSessionOutcome;
 	get_state: WireSessionRuntimeState;
 	get_footer: FooterState;
+	get_startup: StartupState;
 	set_model: WireModel;
 	cycle_model: WireModelCycle | null;
 	get_available_models: WireAvailableModels;

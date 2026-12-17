@@ -14,6 +14,7 @@ import type {
 	ServerRecord,
 	SettingChange,
 	SlashCommand,
+	WireQuietStartup,
 	WireSettings,
 	WorkingIndicatorOptions,
 } from "@earendil-works/pi-protocol";
@@ -37,6 +38,7 @@ import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandIn
 import { ExtensionWidgetContainer } from "./components/extension-widget-container.ts";
 import { FooterComponent, parseFooterState } from "./components/footer.ts";
 import { keyText } from "./components/keybinding-hints.ts";
+import { StartupHeader } from "./components/startup-header.ts";
 import {
 	BranchSummaryStatusIndicator,
 	CompactionStatusIndicator,
@@ -134,6 +136,8 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	widgetsAboveWithSpacer.addChild(widgetsAbove);
 	const widgetsBelow = new ExtensionWidgetContainer();
 	const footer = new FooterComponent();
+	const startup = new StartupHeader();
+	let serverVersion = "";
 	const liveArea = new Container();
 	const queueRows = new Container();
 	liveArea.addChild(queueRows);
@@ -151,7 +155,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		"app.model.cycleBackward": () => void cycleModel("backward"),
 		"app.model.select": () => void runClientCommand("/model"),
 		"app.tools.expand": () => {
-			view.toggleToolsExpanded();
+			startup.setExpanded(view.toggleToolsExpanded());
 			tui.requestRender();
 		},
 		"app.thinking.toggle": () => {
@@ -243,8 +247,11 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	if (isViewportTUI(tui)) {
 		// The fullscreen renderer shows a scrollable transcript above a docked input area instead of the main-screen
 		// scrollback, so the same containers are laid out by a viewport that owns the layout.
+		const document = new Container();
+		document.addChild(startup.container);
+		document.addChild(transcript);
 		chatViewport = createChatViewport({
-			document: transcript,
+			document,
 			pendingMessages: liveArea,
 			status: extensionStatus,
 			editor,
@@ -258,6 +265,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		tui.setLayoutRoot(chatViewport.root);
 	} else {
 		const root = new Container();
+		root.addChild(startup.container);
 		root.addChild(widgetsAbove);
 		root.addChild(transcript);
 		root.addChild(new Spacer(1));
@@ -647,6 +655,21 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		editor.setAutocompleteProvider(provider);
 	}
 
+	/** Reads the session's startup details and refreshes the header without disturbing the transcript. */
+	async function refreshStartup(): Promise<void> {
+		try {
+			const state = await host.call({ type: "get_startup" });
+			startup.render(state, {
+				version: serverVersion,
+				quietStartup: currentQuietStartup,
+				cwd: client.current?.session.session.cwd ?? options.cwd,
+			});
+		} catch {
+			// Keep the previous startup details when the session cannot report them.
+		}
+		tui.requestRender();
+	}
+
 	/** Coalesces footer reads: deltas and tool updates arrive many times per second and ask once. */
 	let footerTimer: ReturnType<typeof setTimeout> | undefined;
 	function scheduleFooterRefresh(): void {
@@ -670,6 +693,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		footerTimer = timer;
 	}
 
+	let currentQuietStartup: WireQuietStartup = false;
 	let appTitle = "pi";
 	let lastTitle: string | undefined;
 	const updateTitle = (session: { cwd: string; name?: string }): void => {
@@ -682,6 +706,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	};
 	let historyEpoch = -1;
 	let completionPrimed = false;
+	let startupPrimed = false;
 	const blobs = new BlobReader();
 	const view = new TranscriptView({
 		container: transcript,
@@ -696,6 +721,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		view.setImageWidthCells(settings.imageWidthCells);
 		editor.setPaddingX(settings.editorPaddingX);
 		editor.setAutocompleteMaxVisible(settings.autocompleteMaxVisible);
+		currentQuietStartup = settings.quietStartup;
 		tui.setShowHardwareCursor(settings.showHardwareCursor);
 		tui.setClearOnShrink(settings.clearOnShrink);
 		chatViewport?.transcript.setScrollbar(settings.fullscreenScrollbar);
@@ -720,6 +746,10 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				break;
 			case "image_width_cells":
 				view.setImageWidthCells(change.value);
+				break;
+			case "quiet_startup":
+				currentQuietStartup = change.value;
+				void refreshStartup();
 				break;
 			case "editor_padding_x":
 				editor.setPaddingX(change.value);
@@ -760,6 +790,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				if (text.length > 0) editor.addToHistory(text);
 			}
 			if (completionPrimed) void primeCompletion();
+			if (startupPrimed) void refreshStartup();
 		}
 		view.update(next);
 		updateTitle(next.session.session);
@@ -784,6 +815,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		auth.handleRecord(record);
 		if (record.type === "welcome") {
 			blobs.setDirectory(record.blobsDir);
+			serverVersion = record.server.version;
 			appTitle = record.appTitle ?? record.server.name;
 			updateTitle(record.session);
 			return;
@@ -801,7 +833,9 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			}
 		});
 	});
+	let closed = false;
 	client.onClose((close) => {
+		closed = true;
 		if (close.bye?.reason === "busy") {
 			process.stderr.write(`${close.bye.message ?? "the session has another client attached"}\n`);
 			exitCode = EXIT_BUSY;
@@ -833,6 +867,8 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		process.stderr.write(`${message}\n`);
 		return message.includes("refused the attach") ? EXIT_BUSY : EXIT_FAILED;
 	}
+	if (closed) return exitCode;
+	tui.start();
 	try {
 		const settings = await host.call({ type: "get_settings" });
 		applyInitialSettings(settings);
@@ -844,7 +880,9 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		themeController.applyFromSettings();
 		await themeController.waitForTerminalColors();
 	}
-	tui.start();
+	if (closed) return exitCode;
+	void refreshStartup();
+	startupPrimed = true;
 	await primeCompletion();
 	completionPrimed = true;
 	scheduleFooterRefresh();

@@ -108,6 +108,9 @@ export class AttachClient {
 	 * `success: false`; only a lost connection or a timeout rejects.
 	 */
 	request(command: Command, options: RequestOptions = {}): Promise<ResponseRecord> {
+		if (this.closeReason !== undefined) {
+			return Promise.reject(new Error("the connection is closed"));
+		}
 		const id = `r${++this.commandCount}`;
 		const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
 		return new Promise<ResponseRecord>((resolve, reject) => {

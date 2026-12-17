@@ -20,6 +20,7 @@ export type Command =
 	// State
 	| { id?: string; type: "get_state" }
 	| { id?: string; type: "get_footer" }
+	| { id?: string; type: "get_startup" }
 	// Model
 	| { id?: string; type: "set_model"; provider: string; modelId: string }
 	| { id?: string; type: "cycle_model"; direction?: "forward" | "backward" }

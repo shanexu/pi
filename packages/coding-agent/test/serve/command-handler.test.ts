@@ -25,6 +25,9 @@ describe("dispatchCommand", () => {
 			switchSession: async () => ({ cancelled: false }),
 			importFromJsonl: async () => ({ cancelled: false }),
 			services: { agentDir: h.tempDir },
+			diagnostics: [],
+			modelFallbackMessage: undefined,
+			takeUnreportedDiagnostics: () => [],
 		},
 		getSession: () => h.session,
 		trackWork: (promise) => void work.push(promise),
@@ -64,6 +67,29 @@ describe("dispatchCommand", () => {
 			thinkingLevel: "off",
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
 			autoCompactEnabled: true,
+		});
+	});
+
+	it("answers get_startup with resources, model scope and unreported diagnostics", async () => {
+		harness = await createHarness();
+		const ctx = context(harness);
+		ctx.runtimeHost.takeUnreportedDiagnostics = () => [{ type: "warning", message: "runtime warning" }];
+		ctx.runtimeHost.modelFallbackMessage = "fallback model";
+
+		const outcome = await dispatchCommand(ctx, { id: "startup", type: "get_startup" });
+
+		expect(outcome.kind).toBe("reply");
+		if (outcome.kind !== "reply") return;
+		expect(outcome.data).toMatchObject({
+			modelScope: expect.any(Array),
+			context: expect.any(Array),
+			skills: expect.any(Array),
+			prompts: expect.any(Array),
+			extensions: expect.any(Array),
+			diagnostics: expect.arrayContaining([
+				{ category: "runtime", type: "warning", message: "runtime warning" },
+				{ category: "runtime", type: "warning", message: "fallback model" },
+			]),
 		});
 	});
 

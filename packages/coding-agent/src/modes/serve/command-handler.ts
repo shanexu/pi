@@ -13,6 +13,7 @@ import type {
 } from "@earendil-works/pi-protocol";
 import { getChangelogPath } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
+import type { AgentSessionRuntimeDiagnostic } from "../../core/agent-session-services.ts";
 import { prefixAutocompleteDescription } from "../../core/autocomplete-description.ts";
 import { computeCacheWaste } from "../../core/cache-stats.ts";
 import { formatCacheWarmingStatus } from "../../core/cache-warmer.ts";
@@ -34,6 +35,7 @@ import {
 	buildSettingsView,
 	buildThemeState,
 } from "./settings-view.ts";
+import { buildStartupState } from "./startup.ts";
 import { applyTrustUpdates, buildTrustState } from "./trust-view.ts";
 
 /** What a command needs from the process it runs in. */
@@ -49,6 +51,12 @@ export interface CommandContext {
 		importFromJsonl(inputPath: string, cwdOverride?: string): Promise<{ cancelled: boolean }>;
 		/** The process services the commands read, such as the project trust store's agent dir. */
 		services: { agentDir: string };
+		/** Diagnostics collected while creating the current runtime. */
+		diagnostics: readonly AgentSessionRuntimeDiagnostic[];
+		/** A warning when the configured model could not be restored. */
+		modelFallbackMessage: string | undefined;
+		/** Returns runtime diagnostics the client has not been shown yet. */
+		takeUnreportedDiagnostics(): AgentSessionRuntimeDiagnostic[];
 	};
 	/** The session commands act on; a switch or fork replaces it. */
 	getSession(): AgentSession;
@@ -150,6 +158,16 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 
 		case "get_footer": {
 			return reply("get_footer", buildFooterState(session));
+		}
+		case "get_startup": {
+			return reply(
+				"get_startup",
+				buildStartupState(
+					session,
+					ctx.runtimeHost.takeUnreportedDiagnostics(),
+					ctx.runtimeHost.modelFallbackMessage,
+				),
+			);
 		}
 
 		case "get_state": {

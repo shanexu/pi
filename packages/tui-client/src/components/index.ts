@@ -31,6 +31,7 @@ export * from "./session-selector.ts";
 export * from "./session-selector-search.ts";
 export * from "./show-images-selector.ts";
 export * from "./skill-invocation-message.ts";
+export * from "./startup-header.ts";
 export * from "./status-indicator.ts";
 export * from "./theme-selector.ts";
 export * from "./themed-text.ts";

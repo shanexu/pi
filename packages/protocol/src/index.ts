@@ -21,4 +21,5 @@ export * from "./settings.ts";
 export * from "./slash-command.ts";
 export * from "./snapshot.ts";
 export * from "./socket-path.ts";
+export * from "./startup.ts";
 export * from "./trust.ts";
