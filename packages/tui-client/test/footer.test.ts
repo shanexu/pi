@@ -46,6 +46,21 @@ describe("FooterComponent", () => {
 	it("renders nothing before the first footer arrives", () => {
 		expect(new FooterComponent().render(80)).toEqual([]);
 	});
+
+	it("adds a sorted, sanitized extension status line and clears it", () => {
+		const footer = new FooterComponent();
+		footer.setState(state);
+		footer.setExtensionStatus("zeta", "second");
+		footer.setExtensionStatus("alpha", " first\n line ");
+		const lines = footer.render(100);
+		expect(lines).toHaveLength(3);
+		expect(lines[2]).toContain("first line second");
+
+		footer.setExtensionStatus("alpha", undefined);
+		expect(footer.render(100)[2]).toContain("second");
+		footer.clearExtensionStatuses();
+		expect(footer.render(100)).toHaveLength(2);
+	});
 });
 
 describe("footer formatting", () => {

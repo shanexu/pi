@@ -106,12 +106,34 @@ export function parseFooterState(data: unknown): FooterState | undefined {
 	return state;
 }
 
-/** The two-line footer: directory, branch and session name above usage, context and model. */
+function sanitizeStatusText(text: string): string {
+	return text
+		.replace(/[\r\n\t]/g, " ")
+		.replace(/ +/g, " ")
+		.trim();
+}
+
+/** The footer: directory, branch and session name, usage and model, and extension statuses. */
 export class FooterComponent implements Component {
 	private state: FooterState | undefined;
+	private readonly extensionStatuses = new Map<string, string>();
 
 	setState(state: FooterState | undefined): void {
 		this.state = state;
+	}
+
+	/** Sets or clears one extension status line; statuses render sorted by key. */
+	setExtensionStatus(key: string, text: string | undefined): void {
+		if (text === undefined) {
+			this.extensionStatuses.delete(key);
+		} else {
+			this.extensionStatuses.set(key, text);
+		}
+	}
+
+	/** Clears extension statuses when the attached session switches. */
+	clearExtensionStatuses(): void {
+		this.extensionStatuses.clear();
 	}
 
 	/** The footer caches no rendered lines; nothing to invalidate. */
@@ -211,6 +233,14 @@ export class FooterComponent implements Component {
 		const remainder = statsLine.slice(statsLeft.length);
 		const dimRemainder = theme.fg("dim", remainder);
 		const pwdLine = truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "..."));
-		return [pwdLine, dimStatsLeft + dimRemainder];
+		const lines = [pwdLine, dimStatsLeft + dimRemainder];
+		if (this.extensionStatuses.size > 0) {
+			const statusLine = Array.from(this.extensionStatuses.entries())
+				.sort(([a], [b]) => a.localeCompare(b))
+				.map(([, text]) => sanitizeStatusText(text))
+				.join(" ");
+			lines.push(truncateToWidth(statusLine, width, theme.fg("dim", "...")));
+		}
+		return lines;
 	}
 }

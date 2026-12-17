@@ -82,6 +82,23 @@ describe("server extension UI", () => {
 		expect(sent).toEqual([]);
 	});
 
+	it("treats footer, header, and editor component factories as no-ops", () => {
+		const { sent, ui } = bridge();
+		let created = false;
+		const factory = () => {
+			created = true;
+			throw new Error("component factory must not run on the server");
+		};
+
+		ui.uiContext.setFooter(factory);
+		ui.uiContext.setHeader(factory);
+		ui.uiContext.setEditorComponent(factory);
+
+		expect(created).toBe(false);
+		expect(ui.uiContext.getEditorComponent()).toBeUndefined();
+		expect(sent).toEqual([]);
+	});
+
 	it("sends notifications and status updates without waiting for an answer", () => {
 		const { sent, ui } = bridge();
 

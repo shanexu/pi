@@ -34,6 +34,7 @@ import { AttachClient, type ClientIdentity, type RequestOptions } from "./client
 import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "./clipboard.ts";
 import { extensionForImageMimeType, readClipboardImage } from "./clipboard-image.ts";
 import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "./commands/index.ts";
+import { ExtensionWidgetContainer } from "./components/extension-widget-container.ts";
 import { FooterComponent, parseFooterState } from "./components/footer.ts";
 import { keyText } from "./components/keybinding-hints.ts";
 import {
@@ -134,8 +135,11 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	});
 	const transcript = new Container();
 	const extensionStatus = new Container();
-	const widgetsAbove = new Container();
-	const widgetsBelow = new Container();
+	const widgetsAbove = new ExtensionWidgetContainer();
+	const widgetsAboveWithSpacer = new Container();
+	widgetsAboveWithSpacer.addChild(new Spacer(1));
+	widgetsAboveWithSpacer.addChild(widgetsAbove);
+	const widgetsBelow = new ExtensionWidgetContainer();
 	const footer = new FooterComponent();
 	const liveArea = new Container();
 	const queueRows = new Container();
@@ -237,7 +241,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			status: extensionStatus,
 			editor,
 			footer,
-			widgetsAbove,
+			widgetsAbove: widgetsAboveWithSpacer,
 			widgetsBelow,
 			scrollbar: options.fullscreenScrollbar ?? "auto",
 			scrollbarTrackStyle: (text) => theme.fg("scrollbarTrack", text),
@@ -258,8 +262,6 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	}
 	tui.setFocus(editor);
 
-	const statusRows = new Map<string, Text>();
-	const widgetRows = new Map<string, { text: Text; placement: "aboveEditor" | "belowEditor" }>();
 	const call: CommandHost["call"] = async <K extends CommandType>(
 		command: CommandFor<K>,
 		requestOptions?: RequestOptions,
@@ -336,37 +338,15 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	};
 	const slots: ExtensionUISlots = {
 		setStatus: (key: string, text: string | undefined) => {
-			if (text === undefined) {
-				const row = statusRows.get(key);
-				if (row !== undefined) extensionStatus.removeChild(row);
-				statusRows.delete(key);
-			} else {
-				let row = statusRows.get(key);
-				if (row === undefined) {
-					row = new Text("");
-					statusRows.set(key, row);
-					extensionStatus.addChild(row);
-				}
-				row.setText(theme.fg("muted", text));
-			}
+			footer.setExtensionStatus(key, text);
 			tui.requestRender();
 		},
 		setWidget: (key: string, lines: string[] | undefined, placement: "aboveEditor" | "belowEditor") => {
-			const container = placement === "aboveEditor" ? widgetsAbove : widgetsBelow;
-			if (lines === undefined) {
-				const row = widgetRows.get(key);
-				if (row !== undefined) container.removeChild(row.text);
-				widgetRows.delete(key);
-			} else {
-				let row = widgetRows.get(key);
-				if (row === undefined || row.placement !== placement) {
-					if (row !== undefined) container.removeChild(row.text);
-					const text = new Text("");
-					row = { text, placement };
-					container.addChild(text);
-					widgetRows.set(key, row);
-				}
-				row.text.setText(lines.join("\n"));
+			widgetsAbove.remove(key);
+			widgetsBelow.remove(key);
+			const target = placement === "aboveEditor" ? widgetsAbove : widgetsBelow;
+			if (lines !== undefined) {
+				target.set(key, lines);
 			}
 			tui.requestRender();
 		},
@@ -605,10 +585,9 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		auth.close();
 		closeExtensionUIDialogs(tui);
 		extensionStatus.clear();
-		statusRows.clear();
-		widgetsAbove.clear();
-		widgetsBelow.clear();
-		widgetRows.clear();
+		footer.clearExtensionStatuses();
+		widgetsAbove.clearWidgets();
+		widgetsBelow.clearWidgets();
 		workingMessage = undefined;
 		workingVisible = true;
 		workingIndicatorOptions = undefined;
