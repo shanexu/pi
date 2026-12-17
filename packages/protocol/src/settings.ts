@@ -31,6 +31,20 @@ export interface WireNoticeSettings {
 	reasoningDrops?: boolean;
 }
 
+/** Cache-warming modes in selector cycle order. */
+export const WIRE_CACHE_WARMING_MODES = ["off", "streaming", "idle"] as const satisfies readonly WireCacheWarmingMode[];
+
+/** Defaults for the warnings object, matching the server settings defaults. */
+export const DEFAULT_WARNING_SETTINGS: WireWarningSettings = { anthropicExtraUsage: true };
+
+/** Defaults for the notices object, matching the server settings defaults. */
+export const DEFAULT_NOTICE_SETTINGS: WireNoticeSettings = {
+	cacheMisses: false,
+	cacheWarming: false,
+	compactionCosts: false,
+	reasoningDrops: false,
+};
+
 /** The available themes and the selected theme setting. */
 export interface WireThemeState {
 	themes: string[];

@@ -23,6 +23,8 @@ export interface CommandHost {
 	selectScopedModels(): Promise<string | undefined>;
 	/** Opens the theme selector and resolves with a status line to show, if any. */
 	selectTheme(): Promise<string | undefined>;
+	/** Opens the settings selector and resolves when it closes. */
+	selectSettings(): Promise<string | undefined>;
 	/** Opens the resume-session selector and resolves with a status line to show, if any. */
 	selectSession(): Promise<string | undefined>;
 	/** Opens the fork-from-message selector and resolves with a status line to show, if any. */

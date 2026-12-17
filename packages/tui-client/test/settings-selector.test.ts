@@ -1,26 +1,20 @@
+import type { WireModel } from "@earendil-works/pi-protocol";
 import { setKeybindings } from "@earendil-works/pi-tui";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { KeybindingsManager } from "../src/core/keybindings.ts";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
 	type SettingsCallbacks,
 	type SettingsConfig,
 	SettingsSelectorComponent,
-} from "../src/modes/interactive/components/settings-selector.ts";
-import { SelectSubmenu } from "../src/modes/interactive/components/settings-submenu.ts";
-import { initTheme } from "../src/modes/interactive/theme/theme.ts";
+} from "../src/components/settings-selector.ts";
+import { SelectSubmenu } from "../src/components/settings-submenu.ts";
+import { KeybindingsManager } from "../src/keybindings-manager.ts";
+import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
-import { createHarness, type Harness } from "./suite/harness.ts";
 
 describe("SettingsSelectorComponent", () => {
-	let harness: Harness | undefined;
 	beforeAll(() => {
 		initTheme("dark");
 		setKeybindings(new KeybindingsManager());
-	});
-
-	afterEach(() => {
-		harness?.cleanup();
-		harness = undefined;
 	});
 
 	it("cycles through fullscreen settings", () => {
@@ -163,11 +157,13 @@ describe("SettingsSelectorComponent", () => {
 		expect(output).toContain("→   other");
 	});
 
-	it("keeps the configured per-model thinking level marked while browsing", async () => {
-		harness = await createHarness({
-			models: [{ id: "thinking-model", reasoning: true }],
-		});
-		const model = harness.getModel("thinking-model")!;
+	it("keeps the configured per-model thinking level marked while browsing", () => {
+		const model = {
+			provider: "faux",
+			id: "thinking-model",
+			name: "thinking-model",
+			reasoning: true,
+		} as unknown as WireModel;
 		const modelKey = `${model.provider}/${model.id}`;
 		const config = {
 			defaultModel: modelKey,

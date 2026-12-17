@@ -132,6 +132,7 @@ function clientHost(client: AttachClient, sessionCommands: string[] = []): Comma
 		selectThinkingLevel: async () => undefined,
 		selectScopedModels: async () => undefined,
 		selectTheme: async () => undefined,
+		selectSettings: async () => undefined,
 		selectSession: async () => undefined,
 		selectFork: async () => undefined,
 		selectTree: async () => undefined,

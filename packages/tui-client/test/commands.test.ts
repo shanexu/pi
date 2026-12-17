@@ -66,6 +66,10 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 			host.opened.push("theme");
 			return undefined;
 		},
+		selectSettings: async () => {
+			host.opened.push("settings");
+			return undefined;
+		},
 		selectSession: async () => {
 			host.opened.push("session");
 			return "Resumed session";
@@ -119,12 +123,12 @@ describe("executeCommand", () => {
 		expect(outcome.kind).toBe("handled");
 		const text = outcome.kind === "handled" ? (outcome.text ?? "") : "";
 		expect(text).toContain("/model");
-		expect(text).toContain("Not in the attached client yet: /settings");
+		expect(text).toContain("Not in the attached client yet: /share, /bug, /trust, /login, /logout");
 	});
 
 	it("renders an unsupported built-in instead of prompting", async () => {
-		const host = fakeHost({}, ["settings"]);
-		const outcome = await executeCommand(parseCommandInput("/settings"), host);
+		const host = fakeHost({}, ["trust"]);
+		const outcome = await executeCommand(parseCommandInput("/trust"), host);
 		expect(outcome.kind).toBe("handled");
 		expect(outcome.kind === "handled" ? outcome.text : "").toMatch(/not supported/);
 	});
@@ -360,6 +364,7 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 				"resume",
 				"scoped-models",
 				"session",
+				"settings",
 				"status",
 				"theme",
 				"thinking",

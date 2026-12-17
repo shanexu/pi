@@ -1,8 +1,8 @@
 import { setKeybindings } from "@earendil-works/pi-tui";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { SelectSubmenu } from "../src/modes/interactive/components/settings-submenu.ts";
-import { initTheme } from "../src/modes/interactive/theme/theme.ts";
+import { SelectSubmenu } from "../src/components/settings-submenu.ts";
+import { KeybindingsManager } from "../src/keybindings-manager.ts";
+import { initTheme } from "../src/theme/theme.ts";
 
 describe("select submenu search", () => {
 	beforeAll(() => {

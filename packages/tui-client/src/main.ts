@@ -7,7 +7,15 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { CommandFor, CommandResultOf, CommandType, ServerRecord, SlashCommand } from "@earendil-works/pi-protocol";
+import type {
+	CommandFor,
+	CommandResultOf,
+	CommandType,
+	ServerRecord,
+	SettingChange,
+	SlashCommand,
+	WireSettings,
+} from "@earendil-works/pi-protocol";
 import type { ScrollViewScrollbar, Terminal, TUI, WheelScrollLines } from "@earendil-works/pi-tui";
 import {
 	CombinedAutocompleteProvider,
@@ -19,7 +27,7 @@ import {
 	Text,
 } from "@earendil-works/pi-tui";
 import { BlobReader } from "./blobs.ts";
-import { createChatViewport } from "./chat-viewport.ts";
+import { type ChatViewport, createChatViewport } from "./chat-viewport.ts";
 import { AttachClient, type ClientIdentity } from "./client.ts";
 import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "./clipboard.ts";
 import { extensionForImageMimeType, readClipboardImage } from "./clipboard-image.ts";
@@ -47,6 +55,7 @@ import {
 	type SelectorContext,
 } from "./selectors.ts";
 import { openForkSelector, openSessionSelector } from "./session-selectors.ts";
+import { openSettingsSelector } from "./settings-selectors.ts";
 import type { RenderIndicator } from "./state.ts";
 import {
 	getTerminalTheme,
@@ -198,10 +207,11 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	};
 	editor.onChange = () => updateBorderColor(client.current?.session.thinkingLevel ?? "off");
 	updateBorderColor("off");
+	let chatViewport: ChatViewport | undefined;
 	if (isViewportTUI(tui)) {
 		// The fullscreen renderer shows a scrollable transcript above a docked input area instead of the main-screen
 		// scrollback, so the same containers are laid out by a viewport that owns the layout.
-		const viewport = createChatViewport({
+		chatViewport = createChatViewport({
 			document: transcript,
 			pendingMessages: liveArea,
 			status: extensionStatus,
@@ -213,7 +223,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			scrollbarTrackStyle: (text) => theme.fg("scrollbarTrack", text),
 			scrollbarThumbStyle: (text) => theme.fg("scrollbarThumb", text),
 		});
-		tui.setLayoutRoot(viewport.root);
+		tui.setLayoutRoot(chatViewport.root);
 	} else {
 		const root = new Container();
 		root.addChild(widgetsAbove);
@@ -241,7 +251,13 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		return response.data as CommandResultOf<K>;
 	};
 	const selectorContext: SelectorContext = { call, note: addNote };
+	let applyLocalSetting: (change: SettingChange) => void = () => {};
 	const host: CommandHost = {
+		selectSettings: () =>
+			openSettingsSelector(tui, {
+				...selectorContext,
+				applyLocalSetting: (change) => applyLocalSetting(change),
+			}),
 		call,
 		send: (command) => client.send(command),
 		sessionCommands: () => sessionCommands,
@@ -594,6 +610,69 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		cwd: options.cwd,
 		blobs,
 	});
+	const applyInitialSettings = (settings: WireSettings): void => {
+		view.setHideThinkingBlock(settings.hideThinkingBlock);
+		view.setOutputPad(settings.outputPad);
+		view.setShowImages(settings.showImages);
+		view.setImageWidthCells(settings.imageWidthCells);
+		editor.setPaddingX(settings.editorPaddingX);
+		editor.setAutocompleteMaxVisible(settings.autocompleteMaxVisible);
+		tui.setShowHardwareCursor(settings.showHardwareCursor);
+		tui.setClearOnShrink(settings.clearOnShrink);
+		chatViewport?.transcript.setScrollbar(settings.fullscreenScrollbar);
+		if (tui.mode === "fullscreen") {
+			tui.setCopyOnSelect(settings.fullscreenCopyOnSelect);
+			tui.setWheelScrollLines(settings.fullscreenWheelScrollLines);
+		}
+	};
+	applyLocalSetting = (change: SettingChange): void => {
+		switch (change.key) {
+			case "theme": {
+				const themeName = resolveThemeSetting(change.value, getTerminalTheme()) ?? SYSTEM_THEME_NAME;
+				setTheme(themeName, false);
+				break;
+			}
+			case "hide_thinking_block":
+				view.setHideThinkingBlock(change.value);
+				break;
+			case "output_pad":
+				view.setOutputPad(change.value);
+				break;
+			case "show_images":
+				view.setShowImages(change.value);
+				break;
+			case "image_width_cells":
+				view.setImageWidthCells(change.value);
+				break;
+			case "editor_padding_x":
+				editor.setPaddingX(change.value);
+				break;
+			case "autocomplete_max_visible":
+				editor.setAutocompleteMaxVisible(change.value);
+				break;
+			case "show_hardware_cursor":
+				tui.setShowHardwareCursor(change.value);
+				break;
+			case "clear_on_shrink":
+				tui.setClearOnShrink(change.value);
+				break;
+			case "fullscreen_scrollbar":
+				chatViewport?.transcript.setScrollbar(change.value);
+				break;
+			case "fullscreen_copy_on_select":
+				if (tui.mode === "fullscreen") tui.setCopyOnSelect(change.value);
+				break;
+			case "fullscreen_wheel_scroll_lines":
+				if (tui.mode === "fullscreen") tui.setWheelScrollLines(change.value);
+				break;
+			case "tui_mode":
+				if (change.value !== tui.mode) {
+					addNote("TUI mode change takes effect the next time the client starts.");
+				}
+				break;
+		}
+		tui.requestRender();
+	};
 	client.onState((next) => {
 		if (next.snapshotEpoch !== historyEpoch) {
 			historyEpoch = next.snapshotEpoch;
@@ -675,11 +754,12 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		return message.includes("refused the attach") ? EXIT_BUSY : EXIT_FAILED;
 	}
 	try {
-		const themeState = await host.call({ type: "get_themes" });
-		const themeName = resolveThemeSetting(themeState.current, getTerminalTheme()) ?? SYSTEM_THEME_NAME;
+		const settings = await host.call({ type: "get_settings" });
+		applyInitialSettings(settings);
+		const themeName = resolveThemeSetting(settings.currentTheme, getTerminalTheme()) ?? SYSTEM_THEME_NAME;
 		setTheme(themeName, false);
 	} catch {
-		// Keep the default theme when the session does not report one.
+		// Keep the default theme and client defaults when the session does not report settings.
 	}
 	tui.start();
 	await primeCompletion();

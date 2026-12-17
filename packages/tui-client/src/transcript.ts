@@ -44,6 +44,11 @@ interface ExpandableComponent {
 	setExpanded(expanded: boolean): void;
 }
 
+/** A transcript row that indents its output by the configured output padding. */
+interface OutputPadComponent {
+	setOutputPad(padding: number): void;
+}
+
 /** One rendered tool call: its component and the last inputs applied to it. */
 interface ToolRow {
 	component: ToolExecutionComponent;
@@ -72,9 +77,9 @@ export class TranscriptView {
 	private readonly container: Container;
 	private readonly ui: TUI;
 	private readonly blobs: BlobReader | undefined;
-	private readonly outputPad: number;
-	private readonly showImages: boolean;
-	private readonly imageWidthCells: number;
+	private outputPad: number;
+	private showImages: boolean;
+	private imageWidthCells: number;
 	private expanded: boolean;
 	private hideThinkingBlock: boolean;
 	private readonly hiddenThinkingLabel: string;
@@ -83,6 +88,7 @@ export class TranscriptView {
 	private processedEntries = 0;
 	private readonly tools = new Map<string, ToolRow>();
 	private readonly expandables = new Set<ExpandableComponent>();
+	private readonly padComponents = new Set<OutputPadComponent>();
 	private readonly assistants = new Set<AssistantMessageComponent>();
 	private live: LiveMessage | undefined;
 
@@ -113,10 +119,45 @@ export class TranscriptView {
 		return this.hideThinkingBlock;
 	}
 
+	/** Shows or hides thinking blocks across the transcript without changing the persisted setting. */
+	setHideThinkingBlock(hide: boolean): void {
+		this.hideThinkingBlock = hide;
+		for (const component of this.assistants) component.setHideThinkingBlock(hide);
+		this.ui.requestRender();
+	}
+
+	/** Updates output padding on every rendered row and for rows created later. */
+	setOutputPad(padding: number): void {
+		this.outputPad = padding;
+		for (const component of this.padComponents) component.setOutputPad(padding);
+		this.ui.requestRender();
+	}
+
+	/** Shows or hides images in already rendered tool rows and in rows created later. */
+	setShowImages(show: boolean): void {
+		this.showImages = show;
+		for (const row of this.tools.values()) row.component.setShowImages(show);
+		this.ui.requestRender();
+	}
+
+	/** Updates the image width in already rendered tool rows and in rows created later. */
+	setImageWidthCells(width: number): void {
+		this.imageWidthCells = width;
+		for (const row of this.tools.values()) row.component.setImageWidthCells(width);
+		this.ui.requestRender();
+	}
+
 	/** Registers a row whose expansion follows this view's state, applying the current state to it. */
 	private expand<T extends ExpandableComponent>(component: T): T {
 		component.setExpanded(this.expanded);
 		this.expandables.add(component);
+		return component;
+	}
+
+	/** Registers a row whose output padding follows this view's state, applying the current padding to it. */
+	private pad<T extends OutputPadComponent>(component: T): T {
+		component.setOutputPad(this.outputPad);
+		this.padComponents.add(component);
 		return component;
 	}
 
@@ -141,6 +182,7 @@ export class TranscriptView {
 		this.container.clear();
 		this.tools.clear();
 		this.expandables.clear();
+		this.padComponents.clear();
 		this.assistants.clear();
 		this.live = undefined;
 		this.processedEntries = 0;
@@ -166,18 +208,20 @@ export class TranscriptView {
 			}
 			case "compaction": {
 				this.container.addChild(new Spacer(1));
-				const component = new CompactionSummaryMessageComponent(
-					{
-						role: "compactionSummary",
-						summary: entry.summary,
-						tokensBefore: entry.tokensBefore,
-						timestamp: Date.parse(entry.timestamp),
-					},
-					undefined,
-					this.outputPad,
-					[],
-					entry.id,
-					entry.timestamp,
+				const component = this.pad(
+					new CompactionSummaryMessageComponent(
+						{
+							role: "compactionSummary",
+							summary: entry.summary,
+							tokensBefore: entry.tokensBefore,
+							timestamp: Date.parse(entry.timestamp),
+						},
+						undefined,
+						this.outputPad,
+						[],
+						entry.id,
+						entry.timestamp,
+					),
 				);
 				this.expand(component);
 				this.container.addChild(component);
@@ -185,18 +229,20 @@ export class TranscriptView {
 			}
 			case "branch_summary": {
 				this.container.addChild(new Spacer(1));
-				const component = new BranchSummaryMessageComponent(
-					{
-						role: "branchSummary",
-						summary: entry.summary,
-						fromId: entry.fromId,
-						timestamp: Date.parse(entry.timestamp),
-					},
-					undefined,
-					this.outputPad,
-					[],
-					entry.id,
-					entry.timestamp,
+				const component = this.pad(
+					new BranchSummaryMessageComponent(
+						{
+							role: "branchSummary",
+							summary: entry.summary,
+							fromId: entry.fromId,
+							timestamp: Date.parse(entry.timestamp),
+						},
+						undefined,
+						this.outputPad,
+						[],
+						entry.id,
+						entry.timestamp,
+					),
 				);
 				this.expand(component);
 				this.container.addChild(component);
@@ -234,11 +280,8 @@ export class TranscriptView {
 	private renderMessage(message: AgentMessage, meta?: { id?: string; timestamp?: string }): void {
 		switch (message.role) {
 			case "bashExecution": {
-				const component = new BashExecutionComponent(
-					message.command,
-					this.ui,
-					message.excludeFromContext,
-					this.outputPad,
+				const component = this.pad(
+					new BashExecutionComponent(message.command, this.ui, message.excludeFromContext, this.outputPad),
 				);
 				if (message.output) {
 					component.appendOutput(message.output);
@@ -262,13 +305,8 @@ export class TranscriptView {
 			}
 			case "compactionSummary": {
 				this.container.addChild(new Spacer(1));
-				const component = new CompactionSummaryMessageComponent(
-					message,
-					undefined,
-					this.outputPad,
-					[],
-					meta?.id,
-					meta?.timestamp,
+				const component = this.pad(
+					new CompactionSummaryMessageComponent(message, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
 				);
 				this.expand(component);
 				this.container.addChild(component);
@@ -276,13 +314,8 @@ export class TranscriptView {
 			}
 			case "branchSummary": {
 				this.container.addChild(new Spacer(1));
-				const component = new BranchSummaryMessageComponent(
-					message,
-					undefined,
-					this.outputPad,
-					[],
-					meta?.id,
-					meta?.timestamp,
+				const component = this.pad(
+					new BranchSummaryMessageComponent(message, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
 				);
 				this.expand(component);
 				this.container.addChild(component);
@@ -296,15 +329,17 @@ export class TranscriptView {
 			}
 			case "assistant": {
 				const component = this.assistant(
-					new AssistantMessageComponent(
-						message,
-						this.hideThinkingBlock,
-						undefined,
-						this.hiddenThinkingLabel,
-						this.outputPad,
-						[],
-						meta?.id,
-						meta?.timestamp,
+					this.pad(
+						new AssistantMessageComponent(
+							message,
+							this.hideThinkingBlock,
+							undefined,
+							this.hiddenThinkingLabel,
+							this.outputPad,
+							[],
+							meta?.id,
+							meta?.timestamp,
+						),
 					),
 				);
 				this.container.addChild(component);
@@ -342,24 +377,28 @@ export class TranscriptView {
 		const skillBlock = parseSkillBlock(text);
 		if (skillBlock === null) {
 			this.container.addChild(
-				new UserMessageComponent(text, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
+				this.pad(new UserMessageComponent(text, undefined, this.outputPad, [], meta?.id, meta?.timestamp)),
 			);
 			return;
 		}
-		const component = new SkillInvocationMessageComponent(
-			skillBlock,
-			undefined,
-			this.outputPad,
-			[],
-			meta?.id,
-			meta?.timestamp,
+		const component = this.pad(
+			new SkillInvocationMessageComponent(skillBlock, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
 		);
 		this.expand(component);
 		this.container.addChild(component);
 		if (skillBlock.userMessage) {
 			this.container.addChild(new Spacer(1));
 			this.container.addChild(
-				new UserMessageComponent(skillBlock.userMessage, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
+				this.pad(
+					new UserMessageComponent(
+						skillBlock.userMessage,
+						undefined,
+						this.outputPad,
+						[],
+						meta?.id,
+						meta?.timestamp,
+					),
+				),
 			);
 		}
 	}
@@ -369,7 +408,9 @@ export class TranscriptView {
 		id?: string,
 		timestamp?: string,
 	): void {
-		const component = new CustomMessageComponent(message, undefined, undefined, this.outputPad, [], id, timestamp);
+		const component = this.pad(
+			new CustomMessageComponent(message, undefined, undefined, this.outputPad, [], id, timestamp),
+		);
 		this.expand(component);
 		this.container.addChild(component);
 	}
@@ -394,20 +435,22 @@ export class TranscriptView {
 		if (existing !== undefined) {
 			return existing;
 		}
-		const component = new ToolExecutionComponent(
-			toolName,
-			toolCallId,
-			args,
-			{
-				showImages: this.showImages,
-				imageWidthCells: this.imageWidthCells,
-				outputPad: this.outputPad,
-			},
-			// The interactive mode renders a tool without a renderer through the same fallback inside the Box shell,
-			// which collapses its arguments to one line; an undefined definition would draw a JSON block instead.
-			withBuiltInRenderers(toolName, {}),
-			this.ui,
-			this.cwd,
+		const component = this.pad(
+			new ToolExecutionComponent(
+				toolName,
+				toolCallId,
+				args,
+				{
+					showImages: this.showImages,
+					imageWidthCells: this.imageWidthCells,
+					outputPad: this.outputPad,
+				},
+				// The interactive mode renders a tool without a renderer through the same fallback inside the Box shell,
+				// which collapses its arguments to one line; an undefined definition would draw a JSON block instead.
+				withBuiltInRenderers(toolName, {}),
+				this.ui,
+				this.cwd,
+			),
 		);
 		this.expand(component);
 		this.container.addChild(component);
@@ -456,12 +499,14 @@ export class TranscriptView {
 			case "assistant": {
 				if (live.assistant === undefined) {
 					live.assistant = this.assistant(
-						new AssistantMessageComponent(
-							undefined,
-							this.hideThinkingBlock,
-							undefined,
-							this.hiddenThinkingLabel,
-							this.outputPad,
+						this.pad(
+							new AssistantMessageComponent(
+								undefined,
+								this.hideThinkingBlock,
+								undefined,
+								this.hiddenThinkingLabel,
+								this.outputPad,
+							),
 						),
 					);
 					this.container.addChild(live.assistant);

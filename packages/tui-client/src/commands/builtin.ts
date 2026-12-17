@@ -29,7 +29,7 @@ export const CLIENT_SLASH_COMMANDS: ReadonlyArray<ClientSlashCommand> = [
 	{ name: "export", description: "Export session (HTML default, or specify path: .html/.jsonl)", supported: true },
 	{ name: "copy", description: "Copy last agent message to clipboard", supported: true },
 	{ name: "quit", description: "Detach from the session", supported: true },
-	{ name: "settings", description: "Open settings menu", supported: false },
+	{ name: "settings", description: "Open settings menu", supported: true },
 	{ name: "tree", description: "Navigate session tree (switch branches)", supported: true },
 	{ name: "scoped-models", description: "Enable/disable models for Ctrl+P cycling", supported: true },
 	{ name: "import", description: "Import a JSONL session", supported: true },
