@@ -1,9 +1,49 @@
+/**
+ * The trust selector renders the server's trust state and reports the chosen updates.
+ */
+
+import type { WireTrustState } from "@earendil-works/pi-protocol";
 import { setKeybindings } from "@earendil-works/pi-tui";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { KeybindingsManager } from "../src/core/keybindings.ts";
-import { TrustSelectorComponent } from "../src/modes/interactive/components/trust-selector.ts";
-import { initTheme } from "../src/modes/interactive/theme/theme.ts";
+import { TrustSelectorComponent } from "../src/components/trust-selector.ts";
+import { KeybindingsManager } from "../src/keybindings-manager.ts";
+import { initTheme } from "../src/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
+
+function trustState(overrides: Partial<WireTrustState> = {}): WireTrustState {
+	const cwd = overrides.cwd ?? "/project";
+	const parent = cwd.slice(0, cwd.lastIndexOf("/")) || "/";
+	const options: WireTrustState["options"] = [
+		{
+			label: "Trust",
+			trusted: true,
+			updates: [{ path: cwd, decision: true }],
+			savedPath: cwd,
+		},
+		{
+			label: `Trust parent folder (${parent})`,
+			trusted: true,
+			updates: [
+				{ path: parent, decision: true },
+				{ path: cwd, decision: null },
+			],
+			savedPath: parent,
+		},
+		{
+			label: "Do not trust",
+			trusted: false,
+			updates: [{ path: cwd, decision: false }],
+			savedPath: cwd,
+		},
+	];
+	return {
+		cwd,
+		savedDecision: null,
+		projectTrusted: false,
+		options,
+		...overrides,
+	};
+}
 
 describe("TrustSelectorComponent", () => {
 	beforeAll(() => {
@@ -16,9 +56,10 @@ describe("TrustSelectorComponent", () => {
 
 	it("keeps the saved trusted decision marked while browsing", () => {
 		const selector = new TrustSelectorComponent({
-			cwd: "/project",
-			savedDecision: { path: "/project", decision: true },
-			projectTrusted: true,
+			state: trustState({
+				savedDecision: { path: "/project", decision: true },
+				projectTrusted: true,
+			}),
 			onSelect: () => {},
 			onCancel: () => {},
 		});
@@ -38,9 +79,7 @@ describe("TrustSelectorComponent", () => {
 	it("selects a trust decision", () => {
 		const onSelect = vi.fn();
 		const selector = new TrustSelectorComponent({
-			cwd: "/project",
-			savedDecision: null,
-			projectTrusted: false,
+			state: trustState(),
 			onSelect,
 			onCancel: () => {},
 		});
@@ -52,9 +91,11 @@ describe("TrustSelectorComponent", () => {
 
 	it("labels saved ancestor decisions as inherited", () => {
 		const selector = new TrustSelectorComponent({
-			cwd: "/parent/project/nested",
-			savedDecision: { path: "/parent", decision: true },
-			projectTrusted: true,
+			state: trustState({
+				cwd: "/parent/project/nested",
+				savedDecision: { path: "/parent", decision: true },
+				projectTrusted: true,
+			}),
 			onSelect: () => {},
 			onCancel: () => {},
 		});
@@ -67,9 +108,11 @@ describe("TrustSelectorComponent", () => {
 	it("adds a trust parent option", () => {
 		const onSelect = vi.fn();
 		const selector = new TrustSelectorComponent({
-			cwd: "/parent/project",
-			savedDecision: { path: "/parent", decision: true },
-			projectTrusted: true,
+			state: trustState({
+				cwd: "/parent/project",
+				savedDecision: { path: "/parent", decision: true },
+				projectTrusted: true,
+			}),
 			onSelect,
 			onCancel: () => {},
 		});

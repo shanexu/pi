@@ -25,6 +25,8 @@ export interface CommandHost {
 	selectTheme(): Promise<string | undefined>;
 	/** Opens the settings selector and resolves when it closes. */
 	selectSettings(): Promise<string | undefined>;
+	/** Opens the project trust selector and resolves with a status line, if any. */
+	selectTrust(): Promise<string | undefined>;
 	/** Opens the resume-session selector and resolves with a status line to show, if any. */
 	selectSession(): Promise<string | undefined>;
 	/** Opens the fork-from-message selector and resolves with a status line to show, if any. */

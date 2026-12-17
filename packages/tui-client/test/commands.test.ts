@@ -70,6 +70,10 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 			host.opened.push("settings");
 			return undefined;
 		},
+		selectTrust: async () => {
+			host.opened.push("trust");
+			return undefined;
+		},
 		selectSession: async () => {
 			host.opened.push("session");
 			return "Resumed session";
@@ -123,12 +127,12 @@ describe("executeCommand", () => {
 		expect(outcome.kind).toBe("handled");
 		const text = outcome.kind === "handled" ? (outcome.text ?? "") : "";
 		expect(text).toContain("/model");
-		expect(text).toContain("Not in the attached client yet: /share, /bug, /trust, /login, /logout");
+		expect(text).toContain("Not in the attached client yet: /share, /bug, /login, /logout");
 	});
 
 	it("renders an unsupported built-in instead of prompting", async () => {
-		const host = fakeHost({}, ["trust"]);
-		const outcome = await executeCommand(parseCommandInput("/trust"), host);
+		const host = fakeHost({}, ["login"]);
+		const outcome = await executeCommand(parseCommandInput("/login"), host);
 		expect(outcome.kind).toBe("handled");
 		expect(outcome.kind === "handled" ? outcome.text : "").toMatch(/not supported/);
 	});
@@ -328,6 +332,13 @@ describe("executeCommand", () => {
 		expect(explicit.kind).toBe("handled");
 	});
 
+	it("opens the trust selector on /trust", async () => {
+		const host = fakeHost();
+		const outcome = await executeCommand(parseCommandInput("/trust"), host);
+		expect(host.opened).toEqual(["trust"]);
+		expect(outcome).toEqual({ kind: "handled" });
+	});
+
 	it("opens the session tree on /tree", async () => {
 		const host = fakeHost();
 		const outcome = await executeCommand(parseCommandInput("/tree"), host);
@@ -369,6 +380,7 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 				"theme",
 				"thinking",
 				"tree",
+				"trust",
 			].sort(),
 		);
 	});

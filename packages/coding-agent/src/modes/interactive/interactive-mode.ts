@@ -150,6 +150,7 @@ import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { stripBom } from "../../utils/text.ts";
 import { ensureTool, type ToolStatus } from "../../utils/tools-manager.ts";
 import { checkForNewPiVersion, type LatestPiRelease } from "../../utils/version-check.ts";
+import { buildTrustState } from "../serve/trust-view.ts";
 import { reportBug } from "./bug-report.ts";
 import { createChatViewport } from "./chat-viewport.ts";
 import { ArminComponent } from "./components/armin.ts";
@@ -5623,14 +5624,11 @@ export class InteractiveMode {
 	}
 
 	private showTrustSelector(): void {
-		const cwd = this.sessionManager.getCwd();
 		const trustStore = new ProjectTrustStore(this.runtimeHost.services.agentDir);
-		const savedDecision = trustStore.getEntry(cwd);
+		const state = buildTrustState(this.session, this.runtimeHost.services.agentDir);
 		this.showSelector((done) => {
 			const selector = new TrustSelectorComponent({
-				cwd,
-				savedDecision,
-				projectTrusted: this.settingsManager.isProjectTrusted(),
+				state,
 				onSelect: (selection) => {
 					trustStore.setMany(selection.updates);
 					done();

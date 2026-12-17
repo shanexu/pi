@@ -68,6 +68,7 @@ import {
 } from "./theme/theme.ts";
 import { TranscriptView } from "./transcript.ts";
 import { openTreeSelector } from "./tree-selectors.ts";
+import { openTrustSelector } from "./trust-selectors.ts";
 
 /** Everything a launcher tells the client before it dials. */
 export interface RunAttachedClientOptions {
@@ -258,6 +259,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				...selectorContext,
 				applyLocalSetting: (change) => applyLocalSetting(change),
 			}),
+		selectTrust: () => openTrustSelector(tui, selectorContext),
 		call,
 		send: (command) => client.send(command),
 		sessionCommands: () => sessionCommands,

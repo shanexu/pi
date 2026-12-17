@@ -39,7 +39,7 @@ export const CLIENT_SLASH_COMMANDS: ReadonlyArray<ClientSlashCommand> = [
 	{ name: "hotkeys", description: "Show all keyboard shortcuts", supported: true },
 	{ name: "fork", description: "Create a new fork from a previous user message", supported: true },
 	{ name: "clone", description: "Duplicate the current session at the current position", supported: true },
-	{ name: "trust", description: "Save project trust decision", supported: false },
+	{ name: "trust", description: "Save project trust decision", supported: true },
 	{ name: "login", description: "Configure provider authentication", argumentHint: "<provider>", supported: false },
 	{ name: "logout", description: "Remove provider authentication", supported: false },
 	{ name: "resume", description: "Resume another session", supported: true },

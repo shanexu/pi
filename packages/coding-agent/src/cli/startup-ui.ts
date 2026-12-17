@@ -6,6 +6,11 @@ import {
 	type TUI,
 	TuiMainScreen,
 } from "@earendil-works/pi-tui";
+import {
+	FIRST_TIME_SETUP_QUESTION,
+	FirstTimeSetupComponent,
+	type FirstTimeSetupResult,
+} from "@earendil-works/pi-tui-client/components/first-time-setup";
 import { existsSync } from "fs";
 import { APP_NAME, CONFIG_DIR_NAME, ENV_AGENT_DIR, getAgentDir, getSettingsPath, PACKAGE_NAME } from "../config.ts";
 import { areExperimentalFeaturesEnabled } from "../core/experimental.ts";
@@ -14,11 +19,6 @@ import { DefaultPackageManager, type ResolvedResource } from "../core/package-ma
 import { SettingsManager } from "../core/settings-manager.ts";
 import { ExtensionInputComponent } from "../modes/interactive/components/extension-input.ts";
 import { ExtensionSelectorComponent } from "../modes/interactive/components/extension-selector.ts";
-import {
-	FIRST_TIME_SETUP_QUESTION,
-	FirstTimeSetupComponent,
-	type FirstTimeSetupResult,
-} from "../modes/interactive/components/first-time-setup.ts";
 import { type BlockedStatus, dialogBlockedStatus } from "../modes/interactive/program-status-reporter.ts";
 import {
 	getTerminalTheme,
@@ -219,6 +219,7 @@ export async function showFirstTimeSetup(settingsManager: SettingsManager): Prom
 		};
 
 		const component = new FirstTimeSetupComponent({
+			appName: APP_NAME,
 			onSubmit: (result) => void finish(result),
 			onCancel: () => void finish(undefined),
 		});

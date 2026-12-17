@@ -57,6 +57,10 @@ async function runSlashCommand(name: string, args: string, host: CommandHost): P
 				const text = await host.selectSettings();
 				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
 			}
+			case "trust": {
+				const text = await host.selectTrust();
+				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
+			}
 			case "compact":
 				return await runCompactCommand(args, host);
 			case "new": {
