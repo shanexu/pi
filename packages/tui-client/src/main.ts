@@ -15,6 +15,7 @@ import type {
 	SettingChange,
 	SlashCommand,
 	WireSettings,
+	WorkingIndicatorOptions,
 } from "@earendil-works/pi-protocol";
 import type { ScrollViewScrollbar, Terminal, TUI, WheelScrollLines } from "@earendil-works/pi-tui";
 import {
@@ -191,14 +192,26 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		},
 		{ embedWorkingStatus: true },
 	);
+	let latestIndicator: RenderIndicator | undefined;
 	let shownIndicator: RenderIndicator | undefined;
 	let indicatorComponent: StatusIndicator | undefined;
-	const syncIndicator = (next: RenderIndicator | undefined): void => {
+	let workingMessage: string | undefined;
+	let workingVisible = true;
+	let workingIndicatorOptions: WorkingIndicatorOptions | undefined;
+	const updateIndicator = (): void => {
+		const next = latestIndicator?.kind === "working" && !workingVisible ? undefined : latestIndicator;
 		if (sameIndicator(shownIndicator, next)) return;
 		indicatorComponent?.dispose();
 		shownIndicator = next;
-		indicatorComponent = next === undefined ? undefined : editorStatusIndicator(tui, editor, next);
+		indicatorComponent =
+			next === undefined
+				? undefined
+				: editorStatusIndicator(tui, editor, next, workingMessage, workingIndicatorOptions);
 		editor.setWorkingStatusIndicator(indicatorComponent);
+	};
+	const syncIndicator = (next: RenderIndicator | undefined): void => {
+		latestIndicator = next;
+		updateIndicator();
 	};
 	const updateBorderColor = (level: ThinkingLevel): void => {
 		editor.borderColor = editor.getText().trimStart().startsWith("!")
@@ -365,6 +378,28 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			tui.requestRender();
 		},
 		setEditorText: (text: string) => editor.setText(text),
+		setWorkingMessage: (message: string | undefined) => {
+			workingMessage = message;
+			if (latestIndicator?.kind === "working" && indicatorComponent !== undefined) {
+				indicatorComponent.setMessage(message ?? "Working");
+				tui.requestRender();
+			}
+		},
+		setWorkingVisible: (visible: boolean) => {
+			workingVisible = visible;
+			updateIndicator();
+			tui.requestRender();
+		},
+		setWorkingIndicator: (options: WorkingIndicatorOptions | undefined) => {
+			workingIndicatorOptions = options;
+			if (latestIndicator?.kind === "working" && indicatorComponent !== undefined) {
+				indicatorComponent.setIndicator(options);
+				tui.requestRender();
+			}
+		},
+		setHiddenThinkingLabel: (label: string | undefined) => {
+			view.setHiddenThinkingLabel(label);
+		},
 	};
 	/** Sends a submission through the command layer; only prompts reach the session as prompts. */
 	async function handleSubmission(text: string): Promise<void> {
@@ -557,6 +592,10 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		widgetsAbove.clear();
 		widgetsBelow.clear();
 		widgetRows.clear();
+		workingMessage = undefined;
+		workingVisible = true;
+		workingIndicatorOptions = undefined;
+		view.setHiddenThinkingLabel(undefined);
 	}
 
 	/** Reads the session's own commands and gives the editor completion for them and the built-ins. */
@@ -810,11 +849,17 @@ function sameIndicator(a: RenderIndicator | undefined, b: RenderIndicator | unde
 }
 
 /** Builds the spinner row for one indicator, coloured like the editor border when the interactive mode embeds it. */
-function editorStatusIndicator(tui: TUI, editor: ClientEditor, indicator: RenderIndicator): StatusIndicator {
+function editorStatusIndicator(
+	tui: TUI,
+	editor: ClientEditor,
+	indicator: RenderIndicator,
+	workingMessage: string | undefined,
+	workingIndicatorOptions: WorkingIndicatorOptions | undefined,
+): StatusIndicator {
 	const borderColor = (text: string) => editor.borderColor(text);
 	switch (indicator.kind) {
 		case "working":
-			return new WorkingStatusIndicator(tui, "Working", undefined, borderColor);
+			return new WorkingStatusIndicator(tui, workingMessage ?? "Working", workingIndicatorOptions, borderColor);
 		case "retry":
 			return new RetryStatusIndicator(tui, indicator.attempt, indicator.maxAttempts, indicator.delayMs);
 		case "compaction":

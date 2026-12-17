@@ -2,7 +2,7 @@
  * The terminal side of the extension UI bridge: a dialog request becomes an overlay the user answers,
  * and a slot request updates a piece of the layout instead.
  */
-import type { ExtensionUIRequest, ExtensionUIResponse } from "@earendil-works/pi-protocol";
+import type { ExtensionUIRequest, ExtensionUIResponse, WorkingIndicatorOptions } from "@earendil-works/pi-protocol";
 import {
 	type Component,
 	Container,
@@ -25,6 +25,10 @@ export interface ExtensionUISlots {
 	setTitle: (title: string) => void;
 	notify: (message: string, type: "info" | "warning" | "error" | undefined) => void;
 	setEditorText: (text: string) => void;
+	setWorkingMessage: (message: string | undefined) => void;
+	setWorkingVisible: (visible: boolean) => void;
+	setWorkingIndicator: (options: WorkingIndicatorOptions | undefined) => void;
+	setHiddenThinkingLabel: (label: string | undefined) => void;
 }
 
 /** Asks a yes/no question using the same overlay as extension confirms. */
@@ -95,6 +99,18 @@ export function handleExtensionUIRequest(
 			return Promise.resolve(undefined);
 		case "set_editor_text":
 			slots.setEditorText(request.text);
+			return Promise.resolve(undefined);
+		case "setWorkingMessage":
+			slots.setWorkingMessage(request.message);
+			return Promise.resolve(undefined);
+		case "setWorkingVisible":
+			slots.setWorkingVisible(request.visible);
+			return Promise.resolve(undefined);
+		case "setWorkingIndicator":
+			slots.setWorkingIndicator(request.options);
+			return Promise.resolve(undefined);
+		case "setHiddenThinkingLabel":
+			slots.setHiddenThinkingLabel(request.label);
 			return Promise.resolve(undefined);
 	}
 }

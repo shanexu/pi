@@ -67,4 +67,20 @@ describe("server extension UI", () => {
 
 		expect(sent.map((entry) => entry.request.method)).toEqual(["notify", "setStatus", "setTitle"]);
 	});
+
+	it("forwards working state and the hidden thinking label", () => {
+		const { sent, ui } = bridge();
+
+		ui.uiContext.setWorkingMessage("Reticulating");
+		ui.uiContext.setWorkingVisible(false);
+		ui.uiContext.setWorkingIndicator({ frames: ["●"], intervalMs: 200 });
+		ui.uiContext.setHiddenThinkingLabel("working...");
+
+		expect(sent.map((entry) => entry.request)).toEqual([
+			{ method: "setWorkingMessage", message: "Reticulating" },
+			{ method: "setWorkingVisible", visible: false },
+			{ method: "setWorkingIndicator", options: { frames: ["●"], intervalMs: 200 } },
+			{ method: "setHiddenThinkingLabel", label: "working..." },
+		]);
+	});
 });

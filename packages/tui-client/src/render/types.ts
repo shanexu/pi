@@ -20,11 +20,7 @@ export interface MarkdownTransformContext {
 /** Rewrites Markdown before it is rendered. */
 export type MarkdownTransformer = (markdown: string, context: MarkdownTransformContext) => string;
 
-/** Animation settings for the working indicator; empty frames hide it. */
-export interface WorkingIndicatorOptions {
-	frames?: string[];
-	intervalMs?: number;
-}
+export type { WorkingIndicatorOptions } from "@earendil-works/pi-protocol";
 
 /** A skill block parsed out of a user message. */
 export interface ParsedSkillBlock {

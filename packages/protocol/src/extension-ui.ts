@@ -5,6 +5,12 @@
  * server, its `seq`, so nothing here repeats them.
  */
 
+/** Animation settings for the working indicator; empty frames hide the spinner. */
+export interface WorkingIndicatorOptions {
+	frames?: string[];
+	intervalMs?: number;
+}
+
 export type ExtensionUIRequest =
 	| { method: "select"; title: string; options: string[]; timeout?: number }
 	| { method: "confirm"; title: string; message: string; timeout?: number }
@@ -19,6 +25,10 @@ export type ExtensionUIRequest =
 			widgetPlacement?: "aboveEditor" | "belowEditor";
 	  }
 	| { method: "setTitle"; title: string }
-	| { method: "set_editor_text"; text: string };
+	| { method: "set_editor_text"; text: string }
+	| { method: "setWorkingMessage"; message?: string }
+	| { method: "setWorkingVisible"; visible: boolean }
+	| { method: "setWorkingIndicator"; options?: WorkingIndicatorOptions }
+	| { method: "setHiddenThinkingLabel"; label?: string };
 
 export type ExtensionUIResponse = { value: string } | { confirmed: boolean } | { cancelled: true };

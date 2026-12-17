@@ -19,6 +19,10 @@ function recordingSlots(): ExtensionUISlots & { calls: string[] } {
 		setTitle: (title) => calls.push(`title ${title}`),
 		notify: (message, type) => calls.push(`notify ${type ?? "info"} ${message}`),
 		setEditorText: (text) => calls.push(`text ${text}`),
+		setWorkingMessage: (message) => calls.push(`workingMessage ${message ?? "default"}`),
+		setWorkingVisible: (visible) => calls.push(`workingVisible ${visible}`),
+		setWorkingIndicator: (options) => calls.push(`workingIndicator ${options?.frames?.join("|") ?? "default"}`),
+		setHiddenThinkingLabel: (label) => calls.push(`hiddenThinkingLabel ${label ?? "default"}`),
 	};
 }
 
@@ -156,12 +160,28 @@ describe("extension UI requests", () => {
 		await expect(
 			handleExtensionUIRequest(tui, { method: "set_editor_text", text: "hello" }, slots),
 		).resolves.toBeUndefined();
+		await expect(
+			handleExtensionUIRequest(tui, { method: "setWorkingMessage", message: "Reticulating" }, slots),
+		).resolves.toBeUndefined();
+		await expect(
+			handleExtensionUIRequest(tui, { method: "setWorkingVisible", visible: false }, slots),
+		).resolves.toBeUndefined();
+		await expect(
+			handleExtensionUIRequest(tui, { method: "setWorkingIndicator", options: { frames: ["●", "○"] } }, slots),
+		).resolves.toBeUndefined();
+		await expect(
+			handleExtensionUIRequest(tui, { method: "setHiddenThinkingLabel", label: "working..." }, slots),
+		).resolves.toBeUndefined();
 		expect(slots.calls).toEqual([
 			"notify warning saved",
 			"status k null",
 			"widget w null belowEditor",
 			"title pi: work",
 			"text hello",
+			"workingMessage Reticulating",
+			"workingVisible false",
+			"workingIndicator ●|○",
+			"hiddenThinkingLabel working...",
 		]);
 		tui.stop();
 	});

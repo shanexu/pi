@@ -82,7 +82,7 @@ export class TranscriptView {
 	private imageWidthCells: number;
 	private expanded: boolean;
 	private hideThinkingBlock: boolean;
-	private readonly hiddenThinkingLabel: string;
+	private hiddenThinkingLabel: string;
 	private cwd: string;
 	private epoch = -1;
 	private processedEntries = 0;
@@ -123,6 +123,13 @@ export class TranscriptView {
 	setHideThinkingBlock(hide: boolean): void {
 		this.hideThinkingBlock = hide;
 		for (const component of this.assistants) component.setHideThinkingBlock(hide);
+		this.ui.requestRender();
+	}
+
+	/** Sets the label shown for collapsed thinking blocks; undefined restores the default. */
+	setHiddenThinkingLabel(label: string | undefined): void {
+		this.hiddenThinkingLabel = label ?? "Thinking...";
+		for (const component of this.assistants) component.setHiddenThinkingLabel(this.hiddenThinkingLabel);
 		this.ui.requestRender();
 	}
 

@@ -104,20 +104,20 @@ export function createServerExtensionUI(options: ServerExtensionUIOptions): Serv
 			options.send(randomUUID(), { method: "setStatus", statusKey: key, statusText: text });
 		},
 
-		setWorkingMessage(_message?: string): void {
-			// The working row is drawn by whoever owns the terminal.
+		setWorkingMessage(message?: string): void {
+			options.send(randomUUID(), { method: "setWorkingMessage", message });
 		},
 
-		setWorkingVisible(_visible: boolean): void {
-			// The working row is drawn by whoever owns the terminal.
+		setWorkingVisible(visible: boolean): void {
+			options.send(randomUUID(), { method: "setWorkingVisible", visible });
 		},
 
-		setWorkingIndicator(_options?: WorkingIndicatorOptions): void {
-			// The working row is drawn by whoever owns the terminal.
+		setWorkingIndicator(indicatorOptions?: WorkingIndicatorOptions): void {
+			options.send(randomUUID(), { method: "setWorkingIndicator", options: indicatorOptions });
 		},
 
-		setHiddenThinkingLabel(_label?: string): void {
-			// Thinking blocks are rendered by the client.
+		setHiddenThinkingLabel(label?: string): void {
+			options.send(randomUUID(), { method: "setHiddenThinkingLabel", label });
 		},
 
 		setWidget(key: string, content: unknown, options_?: ExtensionWidgetOptions): void {
