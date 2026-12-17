@@ -93,7 +93,7 @@ describe("AttachClient", () => {
 		expect(JSON.parse(server.received[0]!)).toMatchObject({
 			type: "hello",
 			client: { name: "test", version: "0" },
-			capabilities: ["extension-ui", "terminal"],
+			capabilities: ["auth", "extension-ui", "terminal"],
 		});
 		client.close();
 	});

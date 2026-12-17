@@ -9,6 +9,7 @@ import type {
 	ServerByeRecord,
 	ServerRecord,
 	SessionState,
+	WireAuthPromptResponse,
 } from "@earendil-works/pi-protocol";
 import { PROTOCOL_VERSION } from "@earendil-works/pi-protocol";
 import { applyServerRecord, type RenderState, stateFromSnapshot } from "./state.ts";
@@ -91,7 +92,7 @@ export class AttachClient {
 					type: "hello",
 					protocolVersion: PROTOCOL_VERSION,
 					client: this.options.client,
-					capabilities: ["extension-ui", "terminal"],
+					capabilities: ["auth", "extension-ui", "terminal"],
 				});
 			});
 		});
@@ -122,6 +123,16 @@ export class AttachClient {
 	/** Answers an extension UI request; an absent response revokes an earlier answer. */
 	sendExtensionUIResponse(id: string, response: ExtensionUIResponse | undefined): void {
 		this.write({ type: "extension_ui_response", id, response });
+	}
+
+	/** Answers one prompt of the running login. */
+	sendAuthResponse(loginId: string, promptId: string, response: WireAuthPromptResponse): void {
+		this.write({ type: "auth_response", loginId, promptId, response });
+	}
+
+	/** Cancels the running login; the server answers the login command when it stops. */
+	sendAuthCancel(loginId: string): void {
+		this.write({ type: "auth_cancel", loginId });
 	}
 
 	/** Every record the server sent, in order, after its sequence was validated. */

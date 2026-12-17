@@ -1,14 +1,14 @@
 import { setKeybindings, type TUI } from "@earendil-works/pi-tui";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { copyToClipboard } from "../../tui-client/src/clipboard.ts";
+import { openBrowser } from "../../tui-client/src/open-browser.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
 import { LoginDialogComponent } from "../src/modes/interactive/components/login-dialog.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
-import { copyToClipboard } from "../src/utils/clipboard.ts";
-import { openBrowser } from "../src/utils/open-browser.ts";
 
-vi.mock("../src/utils/clipboard.ts", () => ({ copyToClipboard: vi.fn() }));
-vi.mock("../src/utils/open-browser.ts", () => ({ openBrowser: vi.fn() }));
+vi.mock("../../tui-client/src/clipboard.ts", () => ({ copyToClipboard: vi.fn() }));
+vi.mock("../../tui-client/src/open-browser.ts", () => ({ openBrowser: vi.fn() }));
 
 const device = { userCode: "ABCD-EFGH", verificationUri: "https://example.com/device" };
 

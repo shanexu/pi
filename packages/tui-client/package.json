@@ -41,6 +41,16 @@
 			"types": "./dist/render/*.d.ts",
 			"import": "./dist/render/*.js"
 		},
+		"./preferred-providers": {
+			"source": "./src/preferred-providers.ts",
+			"types": "./dist/preferred-providers.d.ts",
+			"import": "./dist/preferred-providers.js"
+		},
+		"./provider-matching": {
+			"source": "./src/provider-matching.ts",
+			"types": "./dist/provider-matching.d.ts",
+			"import": "./dist/provider-matching.js"
+		},
 		"./model-search": {
 			"source": "./src/model-search.ts",
 			"types": "./dist/model-search.d.ts",

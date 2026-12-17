@@ -3,6 +3,7 @@
  * response and the client that reads it refer to this map, so a response shape is declared once.
  */
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { WireAuthResult, WireLoginProvider, WireLogoutProvider } from "./auth.ts";
 import type { Command, CommandType } from "./commands.ts";
 import type { WireCompactionResult } from "./events.ts";
 import type { FooterState } from "./footer.ts";
@@ -177,6 +178,10 @@ export interface CommandResultMap {
 	set_scoped_models: WireScopedModelsState;
 	get_trust: WireTrustState;
 	set_trust: WireTrustState;
+	get_login_providers: { providers: WireLoginProvider[] };
+	get_logout_providers: { providers: WireLogoutProvider[] };
+	login: WireAuthResult;
+	logout: WireAuthResult;
 	reload: undefined;
 	get_changelog: { markdown: string };
 	get_messages: WireMessages;

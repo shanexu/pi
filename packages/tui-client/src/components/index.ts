@@ -1,5 +1,7 @@
 /** Presentational components the client renders transcripts with. */
+
 export * from "./assistant-message.ts";
+export * from "./auth-url.ts";
 export * from "./bash-execution.ts";
 export * from "./bordered-loader.ts";
 export * from "./branch-summary-message.ts";
@@ -10,12 +12,17 @@ export * from "./custom-entry.ts";
 export * from "./custom-message.ts";
 export * from "./diff.ts";
 export * from "./dynamic-border.ts";
+export * from "./extension-selector.ts";
 export * from "./first-time-setup.ts";
 export * from "./footer.ts";
 export * from "./keybinding-hints.ts";
+export * from "./login-dialog.ts";
 export * from "./markdown-transform.ts";
 export * from "./model-selector.ts";
+export * from "./oauth-selector.ts";
 export * from "./pi-logo.ts";
+export * from "./provider-brand.ts";
+export * from "./radius-login-selector.ts";
 export * from "./scoped-models-selector.ts";
 export * from "./session-info.ts";
 export * from "./session-selector.ts";

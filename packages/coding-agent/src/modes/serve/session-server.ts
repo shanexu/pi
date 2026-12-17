@@ -21,6 +21,7 @@ import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { type BlobStore, defaultBlobStore } from "../../core/blob-store.ts";
 import type { ExtensionError } from "../../core/extensions/index.ts";
 import { writeDiagnosticsToStderr } from "../diagnostics-stderr.ts";
+import { ServerAuth } from "./auth.ts";
 import { type CommandContext, dispatchCommand } from "./command-handler.ts";
 import { createServerExtensionUI, type ServerExtensionUI } from "./extension-ui.ts";
 import { InFlightTracker } from "./inflight.ts";
@@ -51,6 +52,7 @@ export class SessionServer {
 	private readonly trackedWork = new Set<Promise<unknown>>();
 	private inFlight = new InFlightTracker();
 	private extensionUI: ServerExtensionUI | undefined;
+	private readonly auth = new ServerAuth({ emit: (record) => this.emit(record) });
 	private clientCapabilities: readonly ClientCapability[] = [];
 	private transport: SessionTransport | undefined;
 	private unsubscribe: (() => void) | undefined;
@@ -104,6 +106,7 @@ export class SessionServer {
 		this.transport = undefined;
 		this.established = false;
 		this.snapshotSent = false;
+		this.auth.cancelAll();
 	}
 
 	/** Routes one line from the attached client. */
@@ -129,6 +132,12 @@ export class SessionServer {
 			case "extension_ui_response":
 				this.extensionUI?.resolve(parsed.record.id, parsed.record.response);
 				return;
+			case "auth_response":
+				this.auth.respond(parsed.record.loginId, parsed.record.promptId, parsed.record.response);
+				return;
+			case "auth_cancel":
+				this.auth.cancel(parsed.record.loginId);
+				return;
 			case "bye": {
 				const transport = this.transport;
 				if (!transport) return;
@@ -148,6 +157,7 @@ export class SessionServer {
 	async dispose(reason: ByeReason = "shutdown"): Promise<void> {
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
+		this.auth.cancelAll();
 		await this.close(reason);
 	}
 
@@ -197,7 +207,7 @@ export class SessionServer {
 			appTitle: APP_TITLE,
 			session: { id: session.sessionId, cwd: session.sessionManager.getCwd(), name: session.sessionName },
 			blobsDir: this.blobs.dir,
-			capabilities: ["bash", "extension-ui"],
+			capabilities: ["bash", "extension-ui", "auth"],
 		});
 		// Subscribe before the snapshot so no event can slip between the two; events that arrive
 		// while the snapshot is being built are queued behind it and replayed as deltas.
@@ -274,6 +284,7 @@ export class SessionServer {
 			trackWork: (work) => {
 				void work.catch(() => {});
 			},
+			...(this.clientCapabilities.includes("auth") ? { auth: this.auth } : {}),
 		};
 	}
 

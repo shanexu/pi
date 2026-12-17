@@ -15,6 +15,7 @@ interface FakeHost extends CommandHost {
 	confirmCalls: Array<{ title: string; message: string }>;
 	modelSearches: Array<string | undefined>;
 	opened: string[];
+	authActions: string[];
 }
 
 /** A host that records what the command layer asked for and answers from `data`. */
@@ -30,6 +31,7 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 		confirmCalls: [],
 		modelSearches: [],
 		opened: [],
+		authActions: [],
 		call: async <K extends CommandType>(command: CommandFor<K>) => {
 			calls.push(command);
 			if (data[command.type] === "fail") {
@@ -86,6 +88,12 @@ function fakeHost(data: Record<string, unknown> = {}, commands: string[] = []): 
 			host.opened.push("tree");
 			return undefined;
 		},
+		login: async (providerRef) => {
+			host.authActions.push(providerRef === undefined ? "login" : `login:${providerRef}`);
+		},
+		logout: async () => {
+			host.authActions.push("logout");
+		},
 		detach: () => {
 			host.detached = true;
 		},
@@ -127,14 +135,22 @@ describe("executeCommand", () => {
 		expect(outcome.kind).toBe("handled");
 		const text = outcome.kind === "handled" ? (outcome.text ?? "") : "";
 		expect(text).toContain("/model");
-		expect(text).toContain("Not in the attached client yet: /share, /bug, /login, /logout");
+		expect(text).toContain("Not in the attached client yet: /share, /bug");
 	});
 
 	it("renders an unsupported built-in instead of prompting", async () => {
-		const host = fakeHost({}, ["login"]);
-		const outcome = await executeCommand(parseCommandInput("/login"), host);
+		const host = fakeHost({}, ["share"]);
+		const outcome = await executeCommand(parseCommandInput("/share"), host);
 		expect(outcome.kind).toBe("handled");
 		expect(outcome.kind === "handled" ? outcome.text : "").toMatch(/not supported/);
+	});
+
+	it("runs /login and /logout through the host", async () => {
+		const host = fakeHost();
+		await expect(executeCommand(parseCommandInput("/login"), host)).resolves.toEqual({ kind: "handled" });
+		await expect(executeCommand(parseCommandInput("/login mify"), host)).resolves.toEqual({ kind: "handled" });
+		await expect(executeCommand(parseCommandInput("/logout"), host)).resolves.toEqual({ kind: "handled" });
+		expect(host.authActions).toEqual(["login", "login:mify", "logout"]);
 	});
 
 	it("renders an unknown command instead of prompting", async () => {
@@ -367,6 +383,8 @@ describe("CLIENT_SLASH_COMMANDS", () => {
 				"help",
 				"hotkeys",
 				"import",
+				"login",
+				"logout",
 				"model",
 				"name",
 				"new",

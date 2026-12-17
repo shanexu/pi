@@ -4,6 +4,7 @@
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import type { WireAuthType } from "./auth.ts";
 import type { SettingChange } from "./settings.ts";
 import type { WireTrustUpdate } from "./trust.ts";
 
@@ -69,6 +70,18 @@ export type Command =
 	// Project trust
 	| { id?: string; type: "get_trust" }
 	| { id?: string; type: "set_trust"; updates: WireTrustUpdate[] }
+	// Authentication
+	| { id?: string; type: "get_login_providers" }
+	| { id?: string; type: "get_logout_providers" }
+	| {
+			id?: string;
+			type: "login";
+			/** Correlates auth_event, auth_prompt and auth_notice records with this login. */
+			loginId: string;
+			providerId: string;
+			authType: WireAuthType;
+	  }
+	| { id?: string; type: "logout"; providerId: string; authType: WireAuthType }
 	// Runtime
 	| { id?: string; type: "reload" }
 	| { id?: string; type: "get_changelog" }

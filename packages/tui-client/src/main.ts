@@ -26,9 +26,10 @@ import {
 	setKeybindings,
 	Text,
 } from "@earendil-works/pi-tui";
+import { AuthFlow } from "./auth-flow.ts";
 import { BlobReader } from "./blobs.ts";
 import { type ChatViewport, createChatViewport } from "./chat-viewport.ts";
-import { AttachClient, type ClientIdentity } from "./client.ts";
+import { AttachClient, type ClientIdentity, type RequestOptions } from "./client.ts";
 import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "./clipboard.ts";
 import { extensionForImageMimeType, readClipboardImage } from "./clipboard-image.ts";
 import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "./commands/index.ts";
@@ -241,8 +242,11 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 
 	const statusRows = new Map<string, Text>();
 	const widgetRows = new Map<string, { text: Text; placement: "aboveEditor" | "belowEditor" }>();
-	const call: CommandHost["call"] = async <K extends CommandType>(command: CommandFor<K>) => {
-		const response = await client.request(command);
+	const call: CommandHost["call"] = async <K extends CommandType>(
+		command: CommandFor<K>,
+		requestOptions?: RequestOptions,
+	) => {
+		const response = await client.request(command, requestOptions);
 		scheduleFooterRefresh();
 		if (!response.success) {
 			throw new Error(response.error ?? `${command.type} failed`);
@@ -251,6 +255,13 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		// types it unknown, so this is where the wire shape is asserted once for all commands.
 		return response.data as CommandResultOf<K>;
 	};
+	const auth = new AuthFlow({
+		tui,
+		call,
+		respond: (loginId, promptId, response) => client.sendAuthResponse(loginId, promptId, response),
+		cancel: (loginId) => client.sendAuthCancel(loginId),
+		note: addNote,
+	});
 	const selectorContext: SelectorContext = { call, note: addNote };
 	let applyLocalSetting: (change: SettingChange) => void = () => {};
 	const host: CommandHost = {
@@ -298,6 +309,8 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				},
 				initialSelectedId,
 			),
+		login: (providerRef) => auth.login(providerRef),
+		logout: () => auth.logout(),
 		detach: () => {
 			client.close();
 			finish?.();
@@ -537,6 +550,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 
 	/** Clears the parts of the layout that belong to the session the client switched away from. */
 	function resetSessionUI(): void {
+		auth.close();
 		closeExtensionUIDialogs(tui);
 		extensionStatus.clear();
 		statusRows.clear();
@@ -706,6 +720,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		tui.requestRender();
 	});
 	client.onRecord((record) => {
+		auth.handleRecord(record);
 		if (record.type === "welcome") {
 			blobs.setDirectory(record.blobsDir);
 			appTitle = record.appTitle ?? record.server.name;
@@ -738,6 +753,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				exitCode = EXIT_FAILED;
 			}
 		}
+		auth.close();
 		indicatorComponent?.dispose();
 		indicatorComponent = undefined;
 		tui.stop();

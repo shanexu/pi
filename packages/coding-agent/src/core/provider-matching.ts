@@ -1,11 +1,4 @@
-/** Match provider IDs and display names exactly, ignoring case and surrounding whitespace in the reference. */
-export function findMatchingProviders<T extends { id: string; name: string }>(
-	providers: readonly T[],
-	providerRef: string,
-): T[] {
-	const normalized = providerRef.trim().toLowerCase();
-	if (!normalized) return [];
-	return providers.filter(
-		(provider) => provider.id.toLowerCase() === normalized || provider.name.toLowerCase() === normalized,
-	);
-}
+/**
+ * Former home of provider reference matching; now in pi-tui-client so the attached client can resolve `/login` arguments.
+ */
+export * from "@earendil-works/pi-tui-client/provider-matching";

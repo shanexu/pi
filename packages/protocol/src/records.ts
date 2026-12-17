@@ -1,6 +1,7 @@
 /**
  * Wire records for protocol v1: the server-to-client stream and the few records a client may send.
  */
+import type { WireAuthEvent, WireAuthNotice, WireAuthPrompt, WireAuthPromptResponse } from "./auth.ts";
 import type { Command } from "./commands.ts";
 import type { SessionEvent } from "./events.ts";
 import type { ExtensionUIRequest, ExtensionUIResponse } from "./extension-ui.ts";
@@ -8,8 +9,8 @@ import type { SessionState } from "./snapshot.ts";
 
 export const PROTOCOL_VERSION = 1;
 
-export type ClientCapability = "extension-ui" | "terminal";
-export type ServerCapability = "extension-ui" | "bash";
+export type ClientCapability = "auth" | "extension-ui" | "terminal";
+export type ServerCapability = "auth" | "extension-ui" | "bash";
 
 export interface HelloRecord {
 	type: "hello";
@@ -27,11 +28,27 @@ export interface ExtensionUIResponseRecord {
 	id: string;
 	response: ExtensionUIResponse;
 }
+export interface AuthResponseRecord {
+	type: "auth_response";
+	loginId: string;
+	promptId: string;
+	response: WireAuthPromptResponse;
+}
+export interface AuthCancelRecord {
+	type: "auth_cancel";
+	loginId: string;
+}
 export interface ClientByeRecord {
 	type: "bye";
 	reason: "detach" | "shutdown";
 }
-export type ClientRecord = HelloRecord | CommandRecord | ExtensionUIResponseRecord | ClientByeRecord;
+export type ClientRecord =
+	| HelloRecord
+	| CommandRecord
+	| ExtensionUIResponseRecord
+	| AuthResponseRecord
+	| AuthCancelRecord
+	| ClientByeRecord;
 
 export interface WelcomeRecord {
 	type: "welcome";
@@ -69,6 +86,31 @@ export interface ExtensionUIRequestRecord {
 	id: string;
 	request: ExtensionUIRequest;
 }
+export interface AuthPromptRecord {
+	type: "auth_prompt";
+	seq: number;
+	loginId: string;
+	promptId: string;
+	prompt: WireAuthPrompt;
+}
+export interface AuthPromptCancelRecord {
+	type: "auth_prompt_cancel";
+	seq: number;
+	loginId: string;
+	promptId: string;
+}
+export interface AuthEventRecord {
+	type: "auth_event";
+	seq: number;
+	loginId: string;
+	event: WireAuthEvent;
+}
+export interface AuthNoticeRecord {
+	type: "auth_notice";
+	seq: number;
+	loginId: string;
+	notice: WireAuthNotice;
+}
 export interface ServerByeRecord {
 	type: "bye";
 	seq: number;
@@ -90,6 +132,10 @@ export type ServerRecord =
 	| ResponseRecord
 	| EventRecord
 	| ExtensionUIRequestRecord
+	| AuthPromptRecord
+	| AuthPromptCancelRecord
+	| AuthEventRecord
+	| AuthNoticeRecord
 	| ServerByeRecord;
 
 /**
@@ -132,6 +178,10 @@ export function parseClientLine(line: string): ParseResult {
 			return checkCommand(value);
 		case "extension_ui_response":
 			return checkExtensionUIResponse(value);
+		case "auth_response":
+			return checkAuthResponse(value);
+		case "auth_cancel":
+			return checkAuthCancel(value);
 		case "bye":
 			return { ok: true, record: value as ClientByeRecord };
 		default:
@@ -153,6 +203,32 @@ function checkCommand(value: unknown): ParseResult {
 		return { ok: false, error: { code: "invalid", message: "command needs id and command.type" } };
 	}
 	return { ok: true, record: record as CommandRecord };
+}
+
+function checkAuthResponse(value: unknown): ParseResult {
+	const record = value as Partial<AuthResponseRecord>;
+	const response = record.response as { value?: unknown; cancelled?: unknown } | undefined;
+	if (
+		typeof record.loginId !== "string" ||
+		typeof record.promptId !== "string" ||
+		typeof response !== "object" ||
+		response === null ||
+		!(typeof response.value === "string" || response.cancelled === true)
+	) {
+		return {
+			ok: false,
+			error: { code: "invalid", message: "auth_response needs loginId, promptId and a value or cancelled" },
+		};
+	}
+	return { ok: true, record: record as AuthResponseRecord };
+}
+
+function checkAuthCancel(value: unknown): ParseResult {
+	const record = value as Partial<AuthCancelRecord>;
+	if (typeof record.loginId !== "string") {
+		return { ok: false, error: { code: "invalid", message: "auth_cancel needs loginId" } };
+	}
+	return { ok: true, record: record as AuthCancelRecord };
 }
 
 function checkExtensionUIResponse(value: unknown): ParseResult {

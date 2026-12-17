@@ -40,8 +40,8 @@ export const CLIENT_SLASH_COMMANDS: ReadonlyArray<ClientSlashCommand> = [
 	{ name: "fork", description: "Create a new fork from a previous user message", supported: true },
 	{ name: "clone", description: "Duplicate the current session at the current position", supported: true },
 	{ name: "trust", description: "Save project trust decision", supported: true },
-	{ name: "login", description: "Configure provider authentication", argumentHint: "<provider>", supported: false },
-	{ name: "logout", description: "Remove provider authentication", supported: false },
+	{ name: "login", description: "Configure provider authentication", argumentHint: "<provider>", supported: true },
+	{ name: "logout", description: "Remove provider authentication", supported: true },
 	{ name: "resume", description: "Resume another session", supported: true },
 	{ name: "reload", description: "Reload keybindings, extensions, skills and themes", supported: true },
 ];

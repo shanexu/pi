@@ -21,6 +21,7 @@ import {
 	renameStoredSession,
 } from "../../core/session-files.ts";
 import { normalizeChangelogLinks, parseChangelog } from "../../utils/changelog.ts";
+import type { ServerAuth } from "./auth.ts";
 import { buildFooterState } from "./footer.ts";
 import {
 	applyScopedModelsChange,
@@ -50,6 +51,8 @@ export interface CommandContext {
 	getSession(): AgentSession;
 	/** Work that must settle before an extension-requested shutdown, such as a running prompt. */
 	trackWork(work: Promise<unknown>): void;
+	/** The server's login broker; present only for clients that declared the auth capability. */
+	auth?: ServerAuth;
 }
 
 /** The reply a command produces, as data or a message the transport turns into an error response. */
@@ -68,6 +71,10 @@ function reply<K extends CommandType>(_command: K, data: CommandResultOf<K>): Co
 
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+function authUnavailable(): CommandOutcome {
+	return { kind: "error", error: "Authentication requires a client with the auth capability." };
 }
 
 export async function dispatchCommand(ctx: CommandContext, command: Command): Promise<CommandOutcome> {
@@ -441,6 +448,37 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 
 		case "set_trust": {
 			return reply("set_trust", applyTrustUpdates(session, ctx.runtimeHost.services.agentDir, command.updates));
+		}
+
+		// =================================================================
+		// Authentication
+		// =================================================================
+
+		case "get_login_providers": {
+			if (!ctx.auth) return authUnavailable();
+			return reply("get_login_providers", { providers: ctx.auth.loginProviders(session) });
+		}
+
+		case "get_logout_providers": {
+			if (!ctx.auth) return authUnavailable();
+			try {
+				return reply("get_logout_providers", { providers: await ctx.auth.logoutProviders(session) });
+			} catch (error: unknown) {
+				return {
+					kind: "error",
+					error: `Could not read stored credentials: ${messageOf(error)}`,
+				};
+			}
+		}
+
+		case "login": {
+			if (!ctx.auth) return authUnavailable();
+			return reply("login", await ctx.auth.login(session, command.loginId, command.providerId, command.authType));
+		}
+
+		case "logout": {
+			if (!ctx.auth) return authUnavailable();
+			return reply("logout", await ctx.auth.logout(session, command.providerId, command.authType));
 		}
 
 		// =================================================================

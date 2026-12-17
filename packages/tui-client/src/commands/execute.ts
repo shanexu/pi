@@ -99,6 +99,12 @@ async function runSlashCommand(name: string, args: string, host: CommandHost): P
 				const text = await host.selectTree();
 				return text === undefined ? { kind: "handled" } : { kind: "handled", text };
 			}
+			case "login":
+				await host.login(args.length > 0 ? args : undefined);
+				return { kind: "handled" };
+			case "logout":
+				await host.logout();
+				return { kind: "handled" };
 			case "quit":
 				host.detach();
 				return { kind: "detach" };
