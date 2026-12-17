@@ -65,15 +65,8 @@ import {
 import { openForkSelector, openSessionSelector } from "./session-selectors.ts";
 import { openSettingsSelector } from "./settings-selectors.ts";
 import type { RenderIndicator } from "./state.ts";
-import {
-	getTerminalTheme,
-	initTheme,
-	resolveThemeSetting,
-	SYSTEM_THEME_NAME,
-	setCustomThemesDir,
-	setTheme,
-	theme,
-} from "./theme/theme.ts";
+import { initTheme, onThemeChange, setCustomThemesDir, theme } from "./theme/theme.ts";
+import { InteractiveThemeController } from "./theme/theme-controller.ts";
 import { TranscriptView } from "./transcript.ts";
 import { openTreeSelector } from "./tree-selectors.ts";
 import { openTrustSelector } from "./trust-selectors.ts";
@@ -231,6 +224,21 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	};
 	editor.onChange = () => updateBorderColor(client.current?.session.thinkingLevel ?? "off");
 	updateBorderColor("off");
+	let settingsTheme: string | undefined;
+	const themeController = new InteractiveThemeController(tui, {
+		getSettingsManager: () => ({ getThemeSetting: () => settingsTheme }),
+		showError: (message) => addNote(message),
+		onChanged: () => {
+			tui.invalidate();
+			updateBorderColor(client.current?.session.thinkingLevel ?? "off");
+			tui.requestRender();
+		},
+	});
+	onThemeChange(() => {
+		tui.invalidate();
+		updateBorderColor(client.current?.session.thinkingLevel ?? "off");
+		tui.requestRender();
+	});
 	let chatViewport: ChatViewport | undefined;
 	if (isViewportTUI(tui)) {
 		// The fullscreen renderer shows a scrollable transcript above a docked input area instead of the main-screen
@@ -282,7 +290,13 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		cancel: (loginId) => client.sendAuthCancel(loginId),
 		note: addNote,
 	});
-	const selectorContext: SelectorContext = { call, note: addNote };
+	const selectorContext: SelectorContext = {
+		call,
+		note: addNote,
+		previewTheme: (themeSettingOrName) => themeController.preview(themeSettingOrName),
+		applyTheme: (themeSetting) => themeController.setThemeSetting(themeSetting),
+		restoreTheme: () => themeController.applyCurrentSetting(),
+	};
 	let applyLocalSetting: (change: SettingChange) => void = () => {};
 	const host: CommandHost = {
 		selectSettings: () =>
@@ -331,6 +345,20 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			),
 		login: (providerRef) => auth.login(providerRef),
 		logout: () => auth.logout(),
+		afterReload: async () => {
+			keybindings.reload();
+			try {
+				const settings = await host.call({ type: "get_settings" });
+				applyInitialSettings(settings);
+				settingsTheme = settings.currentTheme;
+				themeController.setThemeSetting(settings.currentTheme);
+				await themeController.waitForTerminalColors();
+			} catch {
+				// Keep the current settings and theme when the session cannot list them.
+			}
+			await primeCompletion();
+			tui.requestRender();
+		},
 		detach: () => {
 			client.close();
 			finish?.();
@@ -678,11 +706,9 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	};
 	applyLocalSetting = (change: SettingChange): void => {
 		switch (change.key) {
-			case "theme": {
-				const themeName = resolveThemeSetting(change.value, getTerminalTheme()) ?? SYSTEM_THEME_NAME;
-				setTheme(themeName, false);
+			case "theme":
+				themeController.setThemeSetting(change.value);
 				break;
-			}
 			case "hide_thinking_block":
 				view.setHideThinkingBlock(change.value);
 				break;
@@ -789,6 +815,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			}
 		}
 		auth.close();
+		themeController.dispose();
 		indicatorComponent?.dispose();
 		indicatorComponent = undefined;
 		tui.stop();
@@ -809,10 +836,13 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	try {
 		const settings = await host.call({ type: "get_settings" });
 		applyInitialSettings(settings);
-		const themeName = resolveThemeSetting(settings.currentTheme, getTerminalTheme()) ?? SYSTEM_THEME_NAME;
-		setTheme(themeName, false);
+		settingsTheme = settings.currentTheme;
+		themeController.setThemeSetting(settings.currentTheme);
+		await themeController.waitForTerminalColors();
 	} catch {
 		// Keep the default theme and client defaults when the session does not report settings.
+		themeController.applyFromSettings();
+		await themeController.waitForTerminalColors();
 	}
 	tui.start();
 	await primeCompletion();

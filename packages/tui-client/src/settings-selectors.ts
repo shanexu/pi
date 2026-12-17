@@ -27,6 +27,12 @@ export async function openSettingsSelector(tui: TUI, ctx: SettingsSelectorContex
 	let previewed = previousTheme;
 
 	const restorePreview = (): void => {
+		if (ctx.restoreTheme) {
+			ctx.restoreTheme();
+			previewed = previousTheme;
+			tui.requestRender();
+			return;
+		}
 		if (previewed === previousTheme) return;
 		setTheme(previousTheme, false);
 		previewed = previousTheme;
@@ -66,8 +72,14 @@ export async function openSettingsSelector(tui: TUI, ctx: SettingsSelectorContex
 			send({ key: "remove_model_thinking_level", provider, modelId }),
 		onThemeChange: (value) => send({ key: "theme", value }),
 		onThemePreview: (value) => {
-			const resolved = resolveThemeSetting(value, getTerminalTheme()) ?? previousTheme;
-			if (setTheme(resolved, false).success) previewed = resolved;
+			if (ctx.previewTheme) {
+				ctx.previewTheme(value);
+				const resolved = resolveThemeSetting(value, getTerminalTheme()) ?? previousTheme;
+				previewed = resolved;
+			} else {
+				const resolved = resolveThemeSetting(value, getTerminalTheme()) ?? previousTheme;
+				if (setTheme(resolved, false).success) previewed = resolved;
+			}
 			tui.requestRender();
 		},
 		onHideThinkingBlockChange: (value) => send({ key: "hide_thinking_block", value }),

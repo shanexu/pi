@@ -202,10 +202,15 @@ describe("executeCommand", () => {
 		expect(outcome.kind === "handled" ? outcome.text : "").toBe("Error: the session said no");
 	});
 
-	it("reloads through the session", async () => {
+	it("reloads through the session and re-applies client-local state", async () => {
 		const host = fakeHost({ reload: undefined });
+		let reapplied = 0;
+		host.afterReload = () => {
+			reapplied += 1;
+		};
 		const outcome = await executeCommand(parseCommandInput("/reload"), host);
 		expect(host.calls.at(-1)).toEqual({ type: "reload" });
+		expect(reapplied).toBe(1);
 		expect(outcome.kind === "handled" ? outcome.text : "").toContain("Reloaded keybindings");
 	});
 

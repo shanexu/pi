@@ -237,6 +237,7 @@ async function runCopyCommand(host: CommandHost): Promise<CommandOutcome> {
 
 async function runReloadCommand(host: CommandHost): Promise<CommandOutcome> {
 	await host.call({ type: "reload" });
+	await host.afterReload?.();
 	return { kind: "handled", text: "Reloaded keybindings, extensions, skills, prompts, themes, and context files" };
 }
 

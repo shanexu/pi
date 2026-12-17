@@ -41,6 +41,8 @@ export interface CommandHost {
 	login(providerRef?: string): Promise<void>;
 	/** Runs `/logout` against the session's stored credentials. */
 	logout(): Promise<void>;
+	/** Re-applies client-local state (keybindings, settings, themes) after the session reloaded. */
+	afterReload?(): Promise<void> | void;
 	/** Ends this attach; the session server keeps running. */
 	detach(): void;
 }

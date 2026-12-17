@@ -17,6 +17,12 @@ export const SELECTOR_OVERLAY = { anchor: "center", width: "90%", maxHeight: "80
 export interface SelectorContext {
 	call: CommandHost["call"];
 	note(text: string): void;
+	/** Previews a theme setting or name without changing the persisted setting. */
+	previewTheme?(themeSettingOrName: string): void;
+	/** Applies a theme setting already persisted by the session. */
+	applyTheme?(themeSetting: string): void;
+	/** Restores the current theme setting after a cancelled preview. */
+	restoreTheme?(): void;
 }
 
 function findModel(models: readonly Model<Api>[], provider: string, id: string): Model<Api> | undefined {
@@ -144,7 +150,23 @@ export async function openThemeSelector(tui: TUI, ctx: SelectorContext): Promise
 	const themeState = await ctx.call({ type: "get_themes" });
 	const previousTheme = resolveThemeSetting(themeState.current, getTerminalTheme()) ?? SYSTEM_THEME_NAME;
 	let previewed = previousTheme;
+	const applyPreview = (name: string): boolean => {
+		if (ctx.previewTheme) {
+			ctx.previewTheme(name);
+			previewed = name;
+			return true;
+		}
+		const result = setTheme(name, false);
+		if (result.success) previewed = name;
+		return result.success;
+	};
 	const restorePreview = (): void => {
+		if (ctx.restoreTheme) {
+			ctx.restoreTheme();
+			previewed = previousTheme;
+			tui.requestRender();
+			return;
+		}
 		if (previewed === previousTheme) return;
 		setTheme(previousTheme, false);
 		previewed = previousTheme;
@@ -165,6 +187,7 @@ export async function openThemeSelector(tui: TUI, ctx: SelectorContext): Promise
 				void ctx
 					.call({ type: "set_theme", theme: themeName })
 					.then(() => {
+						if (ctx.applyTheme) ctx.applyTheme(themeName);
 						previewed = themeName;
 						close(`Theme: ${themeName}`);
 					})
@@ -178,7 +201,7 @@ export async function openThemeSelector(tui: TUI, ctx: SelectorContext): Promise
 				close();
 			},
 			(themeName) => {
-				if (setTheme(themeName, false).success) previewed = themeName;
+				applyPreview(themeName);
 				tui.requestRender();
 			},
 			themeState.themes,
