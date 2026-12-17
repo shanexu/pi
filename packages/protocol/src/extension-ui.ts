@@ -11,10 +11,31 @@ export interface WorkingIndicatorOptions {
 	intervalMs?: number;
 }
 
+/** What a dialog is waiting for, reported as blocked program status. */
+export type ExtensionUIBlockedKind = "permission" | "question" | "auth";
+
 export type ExtensionUIRequest =
-	| { method: "select"; title: string; options: string[]; timeout?: number }
-	| { method: "confirm"; title: string; message: string; timeout?: number }
-	| { method: "input"; title: string; placeholder?: string; timeout?: number }
+	| {
+			method: "select";
+			title: string;
+			options: string[];
+			timeout?: number;
+			blockedKind?: ExtensionUIBlockedKind;
+	  }
+	| {
+			method: "confirm";
+			title: string;
+			message: string;
+			timeout?: number;
+			blockedKind?: ExtensionUIBlockedKind;
+	  }
+	| {
+			method: "input";
+			title: string;
+			placeholder?: string;
+			timeout?: number;
+			blockedKind?: ExtensionUIBlockedKind;
+	  }
 	| { method: "editor"; title: string; prefill?: string }
 	| { method: "notify"; message: string; notifyType?: "info" | "warning" | "error" }
 	| { method: "setStatus"; statusKey: string; statusText: string | undefined }

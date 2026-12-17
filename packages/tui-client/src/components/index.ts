@@ -12,6 +12,8 @@ export * from "./custom-entry.ts";
 export * from "./custom-message.ts";
 export * from "./diff.ts";
 export * from "./dynamic-border.ts";
+export * from "./extension-editor.ts";
+export * from "./extension-input.ts";
 export * from "./extension-selector.ts";
 export * from "./first-time-setup.ts";
 export * from "./footer.ts";

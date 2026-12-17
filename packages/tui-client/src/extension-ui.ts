@@ -1,22 +1,23 @@
 /**
- * The terminal side of the extension UI bridge: a dialog request becomes an overlay the user answers,
+ * The terminal side of the extension UI bridge: a dialog request becomes a stacked overlay the user answers,
  * and a slot request updates a piece of the layout instead.
  */
-import type { ExtensionUIRequest, ExtensionUIResponse, WorkingIndicatorOptions } from "@earendil-works/pi-protocol";
-import {
-	type Component,
-	Container,
-	Editor,
-	getKeybindings,
-	Input,
-	type SelectItem,
-	SelectList,
-	type SelectListTheme,
-	Spacer,
-	Text,
-	type TUI,
-} from "@earendil-works/pi-tui";
-import { getEditorTheme, theme } from "./theme/theme.ts";
+import type {
+	ExtensionUIBlockedKind,
+	ExtensionUIRequest,
+	ExtensionUIResponse,
+	WorkingIndicatorOptions,
+} from "@earendil-works/pi-protocol";
+import { type Component, getKeybindings, type OverlayHandle, type TUI } from "@earendil-works/pi-tui";
+import { ExtensionEditorComponent } from "./components/extension-editor.ts";
+import { ExtensionInputComponent } from "./components/extension-input.ts";
+import { ExtensionSelectorComponent } from "./components/extension-selector.ts";
+
+/** What a dialog is blocked on, reported to the terminal's program status. */
+export interface ExtensionUIBlockedStatus {
+	kind: ExtensionUIBlockedKind;
+	message: string;
+}
 
 /** Where the client keeps the parts of the layout that extensions can change. */
 export interface ExtensionUISlots {
@@ -29,48 +30,51 @@ export interface ExtensionUISlots {
 	setWorkingVisible: (visible: boolean) => void;
 	setWorkingIndicator: (options: WorkingIndicatorOptions | undefined) => void;
 	setHiddenThinkingLabel: (label: string | undefined) => void;
+	setBlocked: (status: ExtensionUIBlockedStatus | undefined) => void;
 }
 
-/** Asks a yes/no question using the same overlay as extension confirms. */
+/** Asks a yes/no question using the legacy extension confirm selector. */
 export function confirmDialog(tui: TUI, title: string, message: string): Promise<boolean> {
-	let answer = false;
-	return dialog(tui, title, undefined, (finish) =>
-		confirmBody(message, (response) => {
-			answer = "confirmed" in response && response.confirmed;
-			finish(response);
-		}),
-	).then(() => answer);
+	return openDialog(tui, undefined, blockedStatus("permission", title), (finish) =>
+		confirmComponent(tui, title, message, undefined, finish),
+	).then((response) => "confirmed" in response && response.confirmed);
 }
 
 /** Shows a single-choice dialog and resolves with the chosen option, or undefined when cancelled. */
 export function selectDialog(tui: TUI, title: string, options: string[]): Promise<string | undefined> {
-	return dialog(tui, title, undefined, (finish) => selectBody(options, finish)).then((response) =>
-		"value" in response ? response.value : undefined,
-	);
+	return openDialog(tui, undefined, blockedStatus("question", title), (finish) =>
+		selectComponent(tui, title, options, undefined, finish),
+	).then((response) => ("value" in response ? response.value : undefined));
 }
 
 /** Shows a multi-line editor dialog and resolves with the entered text, or undefined when cancelled. */
 export function editorDialog(tui: TUI, title: string, prefill?: string): Promise<string | undefined> {
-	return dialog(tui, title, undefined, (finish) => editorBody(tui, prefill, finish)).then((response) =>
-		"value" in response ? response.value : undefined,
-	);
+	return openDialog(tui, undefined, blockedStatus("question", title), (finish) =>
+		editorComponent(tui, title, prefill, finish),
+	).then((response) => ("value" in response ? response.value : undefined));
 }
 
-const DIALOG_WIDTH = 64;
-const DIALOG_MAX_HEIGHT = 18;
+const DIALOG_OVERLAY = { anchor: "center", width: "100%", maxHeight: "100%" } as const;
 
-/** Dialogs currently open on a TUI, so a session switch can dismiss them. */
-const dialogs = new WeakMap<TUI, Set<() => void>>();
+interface DialogEntry {
+	component: Component & { dispose?: () => void };
+	handle: OverlayHandle;
+	blocked: ExtensionUIBlockedStatus;
+	discard: () => void;
+}
+
+interface DialogStack {
+	entries: DialogEntry[];
+	report?: (status: ExtensionUIBlockedStatus | undefined) => void;
+}
+
+/** Dialogs open on each TUI, stacked so a new dialog hides the visible one and closing it restores the previous. */
+const dialogStacks = new WeakMap<TUI, DialogStack>();
 
 /**
  * Answers one request. A dialog resolves with the user's answer or `cancelled`; a slot request updates the
  * layout and resolves with nothing, because the server does not wait for an answer to those.
  */
-/** Dismisses dialogs left open by the previous session; the server no longer waits for their answers. */
-export function closeExtensionUIDialogs(tui: TUI): void {
-	for (const cancel of [...(dialogs.get(tui) ?? [])]) cancel();
-}
-
 export function handleExtensionUIRequest(
 	tui: TUI,
 	request: ExtensionUIRequest,
@@ -78,13 +82,21 @@ export function handleExtensionUIRequest(
 ): Promise<ExtensionUIResponse | undefined> {
 	switch (request.method) {
 		case "select":
-			return dialog(tui, request.title, request.timeout, (finish) => selectBody(request.options, finish));
+			return openDialog(tui, slots, blockedStatus(request.blockedKind ?? "question", request.title), (finish) =>
+				selectComponent(tui, request.title, request.options, request.timeout, finish),
+			);
 		case "confirm":
-			return dialog(tui, request.title, request.timeout, (finish) => confirmBody(request.message, finish));
+			return openDialog(tui, slots, blockedStatus(request.blockedKind ?? "permission", request.title), (finish) =>
+				confirmComponent(tui, request.title, request.message, request.timeout, finish),
+			);
 		case "input":
-			return dialog(tui, request.title, request.timeout, (finish) => inputBody(request.placeholder, finish));
+			return openDialog(tui, slots, blockedStatus(request.blockedKind ?? "question", request.title), (finish) =>
+				inputComponent(tui, request.title, request.placeholder, request.timeout, finish),
+			);
 		case "editor":
-			return dialog(tui, request.title, undefined, (finish) => editorBody(tui, request.prefill, finish));
+			return openDialog(tui, slots, blockedStatus("question", request.title), (finish) =>
+				editorComponent(tui, request.title, request.prefill, finish),
+			);
 		case "notify":
 			slots.notify(request.message, request.notifyType);
 			return Promise.resolve(undefined);
@@ -115,174 +127,164 @@ export function handleExtensionUIRequest(
 	}
 }
 
-/** Shows a centered overlay with a title and the body built for this dialog, and settles once. */
-function dialog(
+/** Dismisses dialogs left open by the previous session; the server no longer waits for their answers. */
+export function closeExtensionUIDialogs(tui: TUI): void {
+	const stack = dialogStacks.get(tui);
+	if (stack === undefined) return;
+	dialogStacks.delete(tui);
+	for (const entry of stack.entries) entry.discard();
+	stack.report?.(undefined);
+	tui.requestRender();
+}
+
+/** Builds the legacy selector for a select or confirm request and shows it on the dialog stack. */
+function selectComponent(
 	tui: TUI,
 	title: string,
+	options: string[],
 	timeout: number | undefined,
-	build: (finish: (response: ExtensionUIResponse) => void) => DialogContent,
+	finish: (response: ExtensionUIResponse) => void,
+): Component & { dispose?: () => void } {
+	return new ExtensionSelectorComponent(
+		title,
+		options,
+		(option) => finish({ value: option }),
+		() => finish({ cancelled: true }),
+		{ tui, timeout },
+	);
+}
+
+/** Builds the legacy selector for a confirm, titled with the message on its second line. */
+function confirmComponent(
+	tui: TUI,
+	title: string,
+	message: string,
+	timeout: number | undefined,
+	finish: (response: ExtensionUIResponse) => void,
+): Component & { dispose?: () => void } {
+	return new ExtensionSelectorComponent(
+		`${title}\n${message}`,
+		["Yes", "No"],
+		(option) => finish({ confirmed: option === "Yes" }),
+		() => finish({ cancelled: true }),
+		{ tui, timeout },
+	);
+}
+
+/** Builds the legacy text input component. */
+function inputComponent(
+	tui: TUI,
+	title: string,
+	placeholder: string | undefined,
+	timeout: number | undefined,
+	finish: (response: ExtensionUIResponse) => void,
+): Component & { dispose?: () => void } {
+	return new ExtensionInputComponent(
+		title,
+		placeholder,
+		(value) => finish({ value }),
+		() => finish({ cancelled: true }),
+		{ tui, timeout },
+	);
+}
+
+/** Builds the legacy multi-line editor component. */
+function editorComponent(
+	tui: TUI,
+	title: string,
+	prefill: string | undefined,
+	finish: (response: ExtensionUIResponse) => void,
+): Component & { dispose?: () => void } {
+	return new ExtensionEditorComponent(
+		tui,
+		getKeybindings(),
+		title,
+		prefill,
+		(value) => finish({ value }),
+		() => finish({ cancelled: true }),
+	);
+}
+
+/** Shows a dialog as a stacked overlay and settles once with the user's answer. */
+function openDialog(
+	tui: TUI,
+	slots: ExtensionUISlots | undefined,
+	blocked: ExtensionUIBlockedStatus,
+	build: (finish: (response: ExtensionUIResponse) => void) => Component & { dispose?: () => void },
 ): Promise<ExtensionUIResponse> {
 	return new Promise((resolve) => {
 		let finished = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		let hide = (): void => {};
-
-		const cancel = (): void => {
+		let entry: DialogEntry;
+		const finish = (response: ExtensionUIResponse): void => {
 			if (finished) return;
 			finished = true;
-			if (timer !== undefined) clearTimeout(timer);
-			hide();
-			tui.requestRender();
-			leave(tui, cancel);
-		};
-
-		const finish = (response: ExtensionUIResponse) => {
-			if (finished) return;
-			cancel();
+			leave(tui, entry);
+			entry.handle.hide();
+			entry.component.dispose?.();
 			resolve(response);
 		};
-
-		const content = build(finish);
-		const frame = new DialogFrame(
-			title,
-			content.body,
-			content.input,
-			new Text(theme.fg("muted", "enter to answer, esc to cancel")),
-		);
-
-		hide = tui.showOverlay(frame, { anchor: "center", width: DIALOG_WIDTH, maxHeight: DIALOG_MAX_HEIGHT }).hide;
-		let open = dialogs.get(tui);
-		if (open === undefined) {
-			open = new Set();
-			dialogs.set(tui, open);
-		}
-		open.add(cancel);
-		if (timeout !== undefined) {
-			timer = setTimeout(() => finish({ cancelled: true }), timeout);
-		}
+		const component = build(finish);
+		entry = pushDialog(tui, component, blocked, slots, () => {
+			finished = true;
+		});
 	});
 }
 
-function leave(tui: TUI, cancel: () => void): void {
-	const open = dialogs.get(tui);
-	if (open === undefined) return;
-	open.delete(cancel);
-	if (open.size === 0) dialogs.delete(tui);
-}
-
-/** The parts of a dialog: what it draws and what receives the keys the user presses. */
-interface DialogContent {
-	body: Component;
-	input: Component;
-}
-
-/** Draws the title, the dialog body and a hint, and forwards keys to the one component that answers them. */
-class DialogFrame extends Container {
-	private readonly input: Component;
-
-	constructor(title: string, body: Component, input: Component, hint: Component) {
-		super();
-		this.input = input;
-		this.addChild(new Text(theme.bold(title)));
-		this.addChild(new Spacer(1));
-		this.addChild(body);
-		this.addChild(new Spacer(1));
-		this.addChild(hint);
-	}
-
-	handleInput(data: string): void {
-		this.input.handleInput?.(data);
-	}
-}
-
-/** A single-choice list; the answer is the value of the chosen item. */
-function selectBody(options: string[], finish: (response: ExtensionUIResponse) => void): DialogContent {
-	const list = new SelectList(
-		options.map((option) => ({ value: option, label: option })),
-		Math.min(options.length, 10),
-		selectTheme(),
-	);
-	list.onSelect = (item: SelectItem) => finish({ value: item.value });
-	list.onCancel = () => finish({ cancelled: true });
-	return { body: list, input: list };
-}
-
-/** A yes/no list; enter answers the highlighted choice, which starts on yes. */
-function confirmBody(message: string, finish: (response: ExtensionUIResponse) => void): DialogContent {
-	const body = new Container();
-	body.addChild(new Text(message));
-	body.addChild(new Spacer(1));
-	const list = new SelectList(
-		[
-			{ value: "yes", label: "Yes" },
-			{ value: "no", label: "No" },
-		],
-		2,
-		selectTheme(),
-	);
-	list.onSelect = (item: SelectItem) => finish({ confirmed: item.value === "yes" });
-	list.onCancel = () => finish({ cancelled: true });
-	body.addChild(list);
-	return { body, input: list };
-}
-
-/** One line of text; enter answers with it, escape cancels. */
-function inputBody(placeholder: string | undefined, finish: (response: ExtensionUIResponse) => void): DialogContent {
-	const input = new Input({ placeholder: placeholder ?? "" });
-	input.onSubmit = (value: string) => finish({ value });
-	input.onEscape = () => finish({ cancelled: true });
-	return { body: input, input };
-}
-
-/** The multi-line editor, prefilled when the extension asked for it. */
-function editorBody(
+/** Puts a dialog on top of the stack, hides the previous one, and reports its blocked status. */
+function pushDialog(
 	tui: TUI,
-	prefill: string | undefined,
-	finish: (response: ExtensionUIResponse) => void,
-): DialogContent {
-	const editor = new Editor(tui, getEditorTheme());
-	if (prefill !== undefined) editor.setText(prefill);
-	editor.onSubmit = (value: string) => finish({ value });
-	return {
-		body: editor,
-		input: new CancelableInput(editor, () => finish({ cancelled: true })),
+	component: Component & { dispose?: () => void },
+	blocked: ExtensionUIBlockedStatus,
+	slots: ExtensionUISlots | undefined,
+	markFinished: () => void,
+): DialogEntry {
+	let stack = dialogStacks.get(tui);
+	if (stack === undefined) {
+		stack = { entries: [] };
+		dialogStacks.set(tui, stack);
+	}
+	if (slots !== undefined) stack.report = slots.setBlocked;
+	stack.entries.at(-1)?.handle.setHidden(true);
+
+	const handle = tui.showOverlay(component, DIALOG_OVERLAY);
+	const entry: DialogEntry = {
+		component,
+		handle,
+		blocked,
+		discard: () => {
+			markFinished();
+			handle.hide();
+			component.dispose?.();
+		},
 	};
+	stack.entries.push(entry);
+	stack.report?.(blocked);
+	tui.requestRender();
+	return entry;
 }
 
-/** Forwards keys to an editor widget and turns the cancel key into a cancelled response. */
-class CancelableInput implements Component {
-	private readonly input: Component;
-	private readonly onCancel: () => void;
-
-	constructor(input: Component, onCancel: () => void) {
-		this.input = input;
-		this.onCancel = onCancel;
-	}
-
-	invalidate(): void {
-		this.input.invalidate?.();
-	}
-
-	render(width: number): string[] {
-		return [...this.input.render(width)];
-	}
-
-	handleInput(data: string): void {
-		if (getKeybindings().matches(data, "tui.select.cancel")) {
-			this.onCancel();
-			return;
+/** Removes a finished dialog and restores the dialog underneath it, if any. */
+function leave(tui: TUI, entry: DialogEntry): void {
+	const stack = dialogStacks.get(tui);
+	if (stack === undefined) return;
+	const index = stack.entries.indexOf(entry);
+	if (index === -1) return;
+	stack.entries.splice(index, 1);
+	if (stack.entries.length === 0) {
+		dialogStacks.delete(tui);
+		stack.report?.(undefined);
+	} else if (index === stack.entries.length) {
+		const top = stack.entries.at(-1);
+		if (top !== undefined) {
+			top.handle.setHidden(false);
+			top.handle.focus();
 		}
-		this.input.handleInput?.(data);
+		stack.report?.(top?.blocked);
 	}
+	tui.requestRender();
 }
 
-/** The list colors from the client theme. */
-function selectTheme(): SelectListTheme {
-	return {
-		selectedPrefix: (text) => theme.fg("accent", text),
-		selectedText: (text) => theme.bg("selectedBg", text),
-		description: (text) => theme.fg("muted", text),
-		scrollInfo: (text) => theme.fg("muted", text),
-		noMatch: (text) => theme.fg("muted", text),
-	};
+/** Blocked status for a dialog; its message is the first line of the title. */
+function blockedStatus(kind: ExtensionUIBlockedKind, title: string): ExtensionUIBlockedStatus {
+	return { kind, message: title.split(/\r?\n/, 1)[0] ?? title };
 }

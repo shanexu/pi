@@ -41,6 +41,16 @@ describe("server extension UI", () => {
 		await expect(pending).resolves.toBe("b");
 	});
 
+	it("forwards the dialog blocked kind", async () => {
+		const { sent, ui } = bridge();
+
+		const pending = ui.uiContext.confirm("delete?", "all of it", { blockedKind: "question" });
+		expect(sent[0].request).toMatchObject({ method: "confirm", blockedKind: "question" });
+
+		ui.resolve(sent[0].id, { confirmed: false });
+		await expect(pending).resolves.toBe(false);
+	});
+
 	it("ignores an unknown id and a second answer", async () => {
 		const { sent, ui } = bridge();
 

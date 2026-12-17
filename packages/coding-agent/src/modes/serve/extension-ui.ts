@@ -66,7 +66,13 @@ export function createServerExtensionUI(options: ServerExtensionUIOptions): Serv
 	const uiContext: ExtensionUIContext = {
 		select: (title, items, dialogOptions) =>
 			dialog(
-				{ method: "select", title, options: items, timeout: dialogOptions?.timeout },
+				{
+					method: "select",
+					title,
+					options: items,
+					timeout: dialogOptions?.timeout,
+					blockedKind: dialogOptions?.blockedKind,
+				},
 				undefined,
 				readValue,
 				dialogOptions,
@@ -74,7 +80,13 @@ export function createServerExtensionUI(options: ServerExtensionUIOptions): Serv
 
 		confirm: (title, message, dialogOptions) =>
 			dialog(
-				{ method: "confirm", title, message, timeout: dialogOptions?.timeout },
+				{
+					method: "confirm",
+					title,
+					message,
+					timeout: dialogOptions?.timeout,
+					blockedKind: dialogOptions?.blockedKind,
+				},
 				false,
 				readConfirmed,
 				dialogOptions,
@@ -82,7 +94,13 @@ export function createServerExtensionUI(options: ServerExtensionUIOptions): Serv
 
 		input: (title, placeholder, dialogOptions) =>
 			dialog(
-				{ method: "input", title, placeholder, timeout: dialogOptions?.timeout },
+				{
+					method: "input",
+					title,
+					placeholder,
+					timeout: dialogOptions?.timeout,
+					blockedKind: dialogOptions?.blockedKind,
+				},
 				undefined,
 				readValue,
 				dialogOptions,

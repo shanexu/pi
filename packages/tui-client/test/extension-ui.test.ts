@@ -23,6 +23,8 @@ function recordingSlots(): ExtensionUISlots & { calls: string[] } {
 		setWorkingVisible: (visible) => calls.push(`workingVisible ${visible}`),
 		setWorkingIndicator: (options) => calls.push(`workingIndicator ${options?.frames?.join("|") ?? "default"}`),
 		setHiddenThinkingLabel: (label) => calls.push(`hiddenThinkingLabel ${label ?? "default"}`),
+		setBlocked: (status) =>
+			calls.push(`blocked ${status === undefined ? "none" : `${status.kind} ${status.message}`}`),
 	};
 }
 
@@ -135,6 +137,80 @@ describe("extension UI requests", () => {
 			recordingSlots(),
 		);
 		await expect(answer).resolves.toEqual({ cancelled: true });
+		tui.stop();
+	});
+
+	it("shows the confirm message under the title", async () => {
+		const { tui, terminal } = testTui();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "confirm", title: "Delete?", message: "This cannot be undone" },
+			recordingSlots(),
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("This cannot be undone"));
+		terminal.sendInput("\u001b");
+		await expect(answer).resolves.toEqual({ cancelled: true });
+		tui.stop();
+	});
+
+	it("shows an input placeholder until text is typed", async () => {
+		const { tui, terminal } = testTui();
+		const answer = handleExtensionUIRequest(
+			tui,
+			{ method: "input", title: "Name", placeholder: "type here" },
+			recordingSlots(),
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("type here"));
+		terminal.sendInput("pi");
+		terminal.sendInput("\r");
+		await expect(answer).resolves.toEqual({ value: "pi" });
+		tui.stop();
+	});
+
+	it("stacks dialogs, hiding the previous one until the top closes", async () => {
+		const { tui, terminal } = testTui();
+		const slots = recordingSlots();
+		const first = handleExtensionUIRequest(
+			tui,
+			{ method: "select", title: "Pick one", options: ["alpha", "beta"] },
+			slots,
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("alpha"));
+
+		const second = handleExtensionUIRequest(
+			tui,
+			{ method: "confirm", title: "Delete?", message: "This cannot be undone" },
+			slots,
+		);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("Delete?"));
+		expect(terminal.getViewport().join("\n")).not.toContain("alpha");
+
+		terminal.sendInput("\r");
+		await expect(second).resolves.toEqual({ confirmed: true });
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("alpha"));
+		terminal.sendInput("\u001b");
+		await expect(first).resolves.toEqual({ cancelled: true });
+		tui.stop();
+	});
+
+	it("reports blocked status for the top dialog and clears it on close", async () => {
+		const { tui, terminal } = testTui();
+		const slots = recordingSlots();
+		const first = handleExtensionUIRequest(tui, { method: "select", title: "Pick one", options: ["alpha"] }, slots);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("alpha"));
+		const second = handleExtensionUIRequest(tui, { method: "input", title: "Sign in", blockedKind: "auth" }, slots);
+		await waitFor(tui, () => terminal.getViewport().join("\n").includes("Sign in"));
+		terminal.sendInput("\u001b");
+		await expect(second).resolves.toEqual({ cancelled: true });
+		terminal.sendInput("\u001b");
+		await expect(first).resolves.toEqual({ cancelled: true });
+
+		expect(slots.calls.filter((call) => call.startsWith("blocked "))).toEqual([
+			"blocked question Pick one",
+			"blocked auth Sign in",
+			"blocked question Pick one",
+			"blocked none",
+		]);
 		tui.stop();
 	});
 

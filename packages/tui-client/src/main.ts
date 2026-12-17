@@ -44,7 +44,12 @@ import {
 	WorkingStatusIndicator,
 } from "./components/status-indicator.ts";
 import { ClientEditor } from "./editor.ts";
-import { closeExtensionUIDialogs, confirmDialog, handleExtensionUIRequest } from "./extension-ui.ts";
+import {
+	closeExtensionUIDialogs,
+	confirmDialog,
+	type ExtensionUISlots,
+	handleExtensionUIRequest,
+} from "./extension-ui.ts";
 import { editInExternalEditor } from "./external-editor.ts";
 import type { AppKeybinding } from "./keybindings.ts";
 import { KeybindingsManager } from "./keybindings-manager.ts";
@@ -329,7 +334,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			finish?.();
 		},
 	};
-	const slots = {
+	const slots: ExtensionUISlots = {
 		setStatus: (key: string, text: string | undefined) => {
 			if (text === undefined) {
 				const row = statusRows.get(key);
@@ -399,6 +404,18 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		},
 		setHiddenThinkingLabel: (label: string | undefined) => {
 			view.setHiddenThinkingLabel(label);
+		},
+		setBlocked: (status) => {
+			if (status === undefined) {
+				tui.terminal.setProgramStatus({ state: "idle", app: "pi" });
+			} else {
+				tui.terminal.setProgramStatus({
+					state: "blocked",
+					app: "pi",
+					kind: status.kind,
+					message: status.message,
+				});
+			}
 		},
 	};
 	/** Sends a submission through the command layer; only prompts reach the session as prompts. */
