@@ -1,8 +1,9 @@
 import { getCapabilities, Marked, type Token } from "@earendil-works/pi-tui";
 import { type AnsiTheme, type MermaidArt, render, toAnsi } from "lovely-mermaid";
-import type { MarkdownTransformer } from "../../../core/extensions/types.ts";
-import type { MermaidRenderingMode } from "../../../core/settings-manager.ts";
-import type { Theme, ThemeColor } from "../theme/theme.ts";
+import type { MarkdownTransformer } from "./render/types.ts";
+import type { Theme, ThemeColor } from "./theme/theme.ts";
+
+export type MermaidRenderingMode = "off" | "final" | "streaming";
 
 const markdownParser = new Marked();
 

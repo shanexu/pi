@@ -54,6 +54,7 @@ import {
 	type TuiMouseEventResult,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
+import { createMermaidMarkdownTransformer } from "@earendil-works/pi-tui-client/mermaid";
 import { loadAllHighlightLanguages } from "@earendil-works/pi-tui-client/theme/syntax-highlight";
 import chalk from "chalk";
 import { spawn } from "child_process";
@@ -172,7 +173,6 @@ import { FooterComponent, formatTokens } from "./components/footer.ts";
 import { formatKeyText, keyDisplayText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.ts";
 import { LoginDialogComponent } from "./components/login-dialog.ts";
 import { createMarkdownTransform } from "./components/markdown-transform.ts";
-import { createMermaidMarkdownTransformer } from "./components/mermaid.ts";
 import { ModelSelectorComponent } from "./components/model-selector.ts";
 import {
 	type AuthSelectorProvider,

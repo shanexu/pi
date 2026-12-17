@@ -592,6 +592,7 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 				commands.push({
 					name: template.name,
 					description: prefixAutocompleteDescription(template.description, template.sourceInfo),
+					...(template.argumentHint ? { argumentHint: template.argumentHint } : {}),
 					source: "prompt",
 					sourceInfo: template.sourceInfo,
 				});
@@ -607,6 +608,26 @@ export async function dispatchCommand(ctx: CommandContext, command: Command): Pr
 			}
 
 			return reply("get_commands", { commands });
+		}
+
+		case "get_argument_completions": {
+			const registered = session.extensionRunner
+				.getRegisteredCommands()
+				.find((item) => item.invocationName === command.command);
+			if (!registered?.getArgumentCompletions) {
+				return reply("get_argument_completions", { items: null });
+			}
+			const items = await registered.getArgumentCompletions(command.argumentPrefix);
+			return reply("get_argument_completions", {
+				items:
+					items === null || items === undefined
+						? null
+						: items.map((item) => ({
+								value: item.value,
+								label: item.label,
+								...(item.description === undefined ? {} : { description: item.description }),
+							})),
+			});
 		}
 
 		default: {

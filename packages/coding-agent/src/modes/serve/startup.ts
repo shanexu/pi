@@ -10,6 +10,7 @@ import type { AgentSession } from "../../core/agent-session.ts";
 import type { AgentSessionRuntimeDiagnostic } from "../../core/agent-session-services.ts";
 import { findExtensionStackMatches, takeUnnotifiedCrash } from "../../core/crash-log.ts";
 import type { ResourceDiagnostic } from "../../core/diagnostics.ts";
+import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
 import type { SourceInfo } from "../../core/source-info.ts";
 
 function resourceItem(name: string, path: string, sourceInfo?: SourceInfo): StartupResourceItem {
@@ -38,6 +39,22 @@ function diagnostic(category: StartupDiagnostic["category"], item: ResourceDiagn
 
 function runtimeDiagnostic(item: AgentSessionRuntimeDiagnostic): StartupDiagnostic {
 	return { category: "runtime", type: item.type, message: item.message };
+}
+
+function builtinCommandConflictDiagnostics(session: AgentSession): StartupDiagnostic[] {
+	const builtinNames = new Set(BUILTIN_SLASH_COMMANDS.map((command) => command.name));
+	return session.extensionRunner
+		.getRegisteredCommands()
+		.filter((command) => builtinNames.has(command.name))
+		.map((command) => ({
+			category: "extensions" as const,
+			type: "warning" as const,
+			message:
+				command.invocationName === command.name
+					? `Extension command '/${command.name}' conflicts with built-in interactive command. Skipping in autocomplete.`
+					: `Extension command '/${command.name}' conflicts with built-in interactive command. Available as '/${command.invocationName}'.`,
+			path: command.sourceInfo.path,
+		}));
 }
 
 /** Builds the current startup state, consuming the runtime's unreported diagnostics once. */
@@ -73,6 +90,7 @@ export function buildStartupState(
 			path: warning.path,
 		})),
 		...session.extensionRunner.getCommandDiagnostics().map((item) => diagnostic("extensions", item)),
+		...builtinCommandConflictDiagnostics(session),
 		...session.extensionRunner.getShortcutDiagnostics().map((item) => diagnostic("extensions", item)),
 	];
 	const crashRecord = agentDir ? takeUnnotifiedCrash(join(agentDir, "crashes.json")) : undefined;

@@ -25,6 +25,8 @@ describe("editor @ completion", () => {
 			onDetach: noop,
 			onPasteImage: noop,
 			onRestoreQueues: noop,
+			getDoubleEscapeAction: () => "tree",
+			onDoubleEscape: noop,
 			isStreaming: () => false,
 		});
 		editor.setAutocompleteProvider(new CombinedAutocompleteProvider([], REPO_ROOT, "fd"));

@@ -90,6 +90,7 @@ export type Command =
 	| { id?: string; type: "get_messages" }
 	// Commands available for invocation via prompt
 	| { id?: string; type: "get_commands" }
+	| { id?: string; type: "get_argument_completions"; command: string; argumentPrefix: string }
 	// Bug report
 	| { id?: string; type: "get_bug_report_context" }
 	| { id?: string; type: "summarize_bug_report"; abortId: string; hint?: string }

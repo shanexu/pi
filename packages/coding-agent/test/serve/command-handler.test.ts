@@ -321,6 +321,19 @@ describe("dispatchCommand", () => {
 		}
 	});
 
+	it("returns no argument completions for a command without a completion provider", async () => {
+		harness = await createHarness();
+
+		const outcome = await dispatchCommand(context(harness), {
+			id: "complete",
+			type: "get_argument_completions",
+			command: "unknown",
+			argumentPrefix: "",
+		});
+
+		expect(outcome).toEqual({ kind: "reply", data: { items: null } });
+	});
+
 	it("renames the session and reports the new name through get_state", async () => {
 		harness = await createHarness();
 

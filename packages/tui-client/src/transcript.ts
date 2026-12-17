@@ -18,6 +18,7 @@ import { SkillInvocationMessageComponent } from "./components/skill-invocation-m
 import { ThemedText } from "./components/themed-text.ts";
 import { ToolExecutionComponent } from "./components/tool-execution.ts";
 import { UserMessageComponent } from "./components/user-message.ts";
+import type { MarkdownTransformer } from "./render/types.ts";
 import { parseSkillBlock } from "./skill-block.ts";
 import type { RenderState } from "./state.ts";
 import { theme } from "./theme/theme.ts";
@@ -39,6 +40,7 @@ export interface TranscriptOptions {
 	expanded?: boolean;
 	hideThinkingBlock?: boolean;
 	hiddenThinkingLabel?: string;
+	markdownTransformers?: readonly MarkdownTransformer[];
 }
 
 /** A transcript row whose output expands and collapses. */
@@ -85,6 +87,7 @@ export class TranscriptView {
 	private expanded: boolean;
 	private hideThinkingBlock: boolean;
 	private hiddenThinkingLabel: string;
+	private readonly markdownTransformers: readonly MarkdownTransformer[];
 	private cwd: string;
 	private epoch = -1;
 	private processedEntries = 0;
@@ -106,6 +109,7 @@ export class TranscriptView {
 		this.expanded = options.expanded ?? false;
 		this.hideThinkingBlock = options.hideThinkingBlock ?? false;
 		this.hiddenThinkingLabel = options.hiddenThinkingLabel ?? "Thinking...";
+		this.markdownTransformers = options.markdownTransformers ?? [];
 	}
 
 	/** Collapses or expands every tool row and expandable message; returns whether they are now expanded. */
@@ -229,7 +233,7 @@ export class TranscriptView {
 						},
 						undefined,
 						this.outputPad,
-						[],
+						this.markdownTransformers,
 						entry.id,
 						entry.timestamp,
 					),
@@ -250,7 +254,7 @@ export class TranscriptView {
 						},
 						undefined,
 						this.outputPad,
-						[],
+						this.markdownTransformers,
 						entry.id,
 						entry.timestamp,
 					),
@@ -342,7 +346,14 @@ export class TranscriptView {
 			case "compactionSummary": {
 				this.container.addChild(new Spacer(1));
 				const component = this.pad(
-					new CompactionSummaryMessageComponent(message, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
+					new CompactionSummaryMessageComponent(
+						message,
+						undefined,
+						this.outputPad,
+						this.markdownTransformers,
+						meta?.id,
+						meta?.timestamp,
+					),
 				);
 				this.expand(component);
 				this.container.addChild(component);
@@ -351,7 +362,14 @@ export class TranscriptView {
 			case "branchSummary": {
 				this.container.addChild(new Spacer(1));
 				const component = this.pad(
-					new BranchSummaryMessageComponent(message, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
+					new BranchSummaryMessageComponent(
+						message,
+						undefined,
+						this.outputPad,
+						this.markdownTransformers,
+						meta?.id,
+						meta?.timestamp,
+					),
 				);
 				this.expand(component);
 				this.container.addChild(component);
@@ -372,7 +390,7 @@ export class TranscriptView {
 							undefined,
 							this.hiddenThinkingLabel,
 							this.outputPad,
-							[],
+							this.markdownTransformers,
 							meta?.id,
 							meta?.timestamp,
 						),
@@ -413,12 +431,28 @@ export class TranscriptView {
 		const skillBlock = parseSkillBlock(text);
 		if (skillBlock === null) {
 			this.container.addChild(
-				this.pad(new UserMessageComponent(text, undefined, this.outputPad, [], meta?.id, meta?.timestamp)),
+				this.pad(
+					new UserMessageComponent(
+						text,
+						undefined,
+						this.outputPad,
+						this.markdownTransformers,
+						meta?.id,
+						meta?.timestamp,
+					),
+				),
 			);
 			return;
 		}
 		const component = this.pad(
-			new SkillInvocationMessageComponent(skillBlock, undefined, this.outputPad, [], meta?.id, meta?.timestamp),
+			new SkillInvocationMessageComponent(
+				skillBlock,
+				undefined,
+				this.outputPad,
+				this.markdownTransformers,
+				meta?.id,
+				meta?.timestamp,
+			),
 		);
 		this.expand(component);
 		this.container.addChild(component);
@@ -430,7 +464,7 @@ export class TranscriptView {
 						skillBlock.userMessage,
 						undefined,
 						this.outputPad,
-						[],
+						this.markdownTransformers,
 						meta?.id,
 						meta?.timestamp,
 					),
@@ -445,7 +479,15 @@ export class TranscriptView {
 		timestamp?: string,
 	): void {
 		const component = this.pad(
-			new CustomMessageComponent(message, undefined, undefined, this.outputPad, [], id, timestamp),
+			new CustomMessageComponent(
+				message,
+				undefined,
+				undefined,
+				this.outputPad,
+				this.markdownTransformers,
+				id,
+				timestamp,
+			),
 		);
 		this.expand(component);
 		this.container.addChild(component);
@@ -542,6 +584,7 @@ export class TranscriptView {
 								undefined,
 								this.hiddenThinkingLabel,
 								this.outputPad,
+								this.markdownTransformers,
 							),
 						),
 					);

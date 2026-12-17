@@ -25,7 +25,7 @@ import type {
 	WireTreeNavigationOutcome,
 } from "./session.ts";
 import type { WireSettings, WireThemeState } from "./settings.ts";
-import type { SlashCommand } from "./slash-command.ts";
+import type { SlashCommand, WireAutocompleteItem } from "./slash-command.ts";
 import type { StartupState } from "./startup.ts";
 import type { WireTrustState } from "./trust.ts";
 
@@ -126,6 +126,11 @@ export interface WireCommands {
 	commands: SlashCommand[];
 }
 
+/** Argument completions for one slash command; null means no suggestions. */
+export interface WireArgumentCompletions {
+	items: WireAutocompleteItem[] | null;
+}
+
 /** A prompt that started or was queued; the server answers when the preflight settles. */
 export interface WirePromptOutcome {
 	disposition: PromptDisposition;
@@ -194,6 +199,7 @@ export interface CommandResultMap {
 	get_changelog: { markdown: string };
 	get_messages: WireMessages;
 	get_commands: WireCommands;
+	get_argument_completions: WireArgumentCompletions;
 	get_bug_report_context: WireBugReportContext;
 	summarize_bug_report: WireBugReportSummary;
 	abort_bug_report: undefined;

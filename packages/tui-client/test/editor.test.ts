@@ -13,6 +13,10 @@ interface Recorder {
 	pastes: number;
 	streaming: boolean;
 	actions: string[];
+	doubleEscapeAction: "tree" | "fork" | "none";
+	doubleEscapes: Array<"tree" | "fork">;
+	histories: string[][];
+	pastedTexts: string[];
 }
 
 /** An editor with no terminal behind it; the handlers record what the keys did. */
@@ -29,6 +33,13 @@ function editorWith(recorder: Recorder): ClientEditor {
 			recorder.detaches += 1;
 		},
 		onRestoreQueues: (options) => recorder.restores.push(options),
+		getDoubleEscapeAction: () => recorder.doubleEscapeAction,
+		onDoubleEscape: (action) => recorder.doubleEscapes.push(action),
+		onHistoryChange: (history) => recorder.histories.push([...history]),
+		onPasteText: (text) => {
+			recorder.pastedTexts.push(text);
+			return text === "handled";
+		},
 		isStreaming: () => recorder.streaming,
 		actions: {
 			"app.tools.expand": () => recorder.actions.push("tools.expand"),
@@ -53,6 +64,10 @@ const recorder = (): Recorder => ({
 	pastes: 0,
 	streaming: false,
 	actions: [],
+	doubleEscapeAction: "tree",
+	doubleEscapes: [],
+	histories: [],
+	pastedTexts: [],
 });
 
 describe("ClientEditor", () => {
@@ -73,13 +88,40 @@ describe("ClientEditor", () => {
 		expect(editor.getText()).toBe("");
 	});
 
-	it("detaches on the second Escape on an empty editor, and not on the first", () => {
+	it("runs the configured action on the second Escape on an empty editor, and not on the first", () => {
 		const record = recorder();
+		record.doubleEscapeAction = "fork";
 		const editor = editorWith(record);
 		editor.handleInput("\u001b");
-		expect(record.detaches).toBe(0);
+		expect(record.doubleEscapes).toEqual([]);
 		editor.handleInput("\u001b");
-		expect(record.detaches).toBe(1);
+		expect(record.doubleEscapes).toEqual(["fork"]);
+		expect(record.detaches).toBe(0);
+	});
+
+	it("ignores double Escape when the setting disables it", () => {
+		const record = recorder();
+		record.doubleEscapeAction = "none";
+		const editor = editorWith(record);
+		editor.handleInput("\u001b");
+		editor.handleInput("\u001b");
+		expect(record.doubleEscapes).toEqual([]);
+	});
+
+	it("reports input history changes", () => {
+		const record = recorder();
+		const editor = editorWith(record);
+		editor.addToHistory("first");
+		editor.addToHistory("second");
+		expect(record.histories.at(-1)).toEqual(["second", "first"]);
+	});
+
+	it("lets a paste hook consume dropped text", () => {
+		const record = recorder();
+		const editor = editorWith(record);
+		editor.handleInput("\u001b[200~handled\u001b[201~");
+		expect(record.pastedTexts).toEqual(["handled"]);
+		expect(editor.getText()).toBe("");
 	});
 
 	it("restores the queue and aborts on Escape while streaming, without detaching", () => {

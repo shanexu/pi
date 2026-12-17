@@ -443,6 +443,11 @@ export class Editor implements Component, Focusable {
 		}
 	}
 
+	/** Returns a snapshot of the editor's input history, newer first. */
+	getHistory(): readonly string[] {
+		return [...this.history];
+	}
+
 	private isEditorEmpty(): boolean {
 		return this.state.lines.length === 1 && this.state.lines[0] === "";
 	}
@@ -1232,6 +1237,11 @@ export class Editor implements Component, Focusable {
 		}
 	}
 
+	/** Hook for subclasses that want to consume pasted text, for example to attach dropped image files. */
+	protected handlePastedText(_text: string): boolean {
+		return false;
+	}
+
 	private handlePaste(pastedText: string): void {
 		this.cancelAutocomplete();
 		this.exitHistoryBrowsing();
@@ -1250,6 +1260,8 @@ export class Editor implements Component, Focusable {
 			if (cp >= 65 && cp <= 90) return String.fromCharCode(cp - 64);
 			return match;
 		});
+
+		if (this.handlePastedText(decodedText)) return;
 
 		// Clean the pasted text: normalize line endings, expand tabs
 		const cleanText = this.normalizeText(decodedText);

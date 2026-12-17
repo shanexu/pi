@@ -17,8 +17,17 @@ export interface SlashCommand {
 	name: string;
 	/** Human-readable description. */
 	description?: string;
+	/** Argument usage hint shown in autocomplete. */
+	argumentHint?: string;
 	/** What kind of command this is. */
 	source: "extension" | "prompt" | "skill";
 	/** Source metadata for the owning resource. */
 	sourceInfo: CommandSource;
+}
+
+/** One item returned for a command argument completion. */
+export interface WireAutocompleteItem {
+	value: string;
+	label: string;
+	description?: string;
 }

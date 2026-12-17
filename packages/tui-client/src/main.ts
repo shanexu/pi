@@ -2,11 +2,10 @@
  * The attached client's terminal: it renders the folded state, sends what the user types, and exits with the
  * code that says why the attachment ended.
  */
-import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type {
 	CommandFor,
 	CommandResultOf,
@@ -15,14 +14,17 @@ import type {
 	SettingChange,
 	SlashCommand,
 	StartupState,
+	WireDoubleEscapeAction,
+	WireMermaidRenderingMode,
 	WireQuietStartup,
 	WireSettings,
 	WorkingIndicatorOptions,
 } from "@earendil-works/pi-protocol";
-import type { ScrollViewScrollbar, Terminal, TUI, WheelScrollLines } from "@earendil-works/pi-tui";
+import type { AutocompleteItem, ScrollViewScrollbar, Terminal, TUI, WheelScrollLines } from "@earendil-works/pi-tui";
 import {
 	CombinedAutocompleteProvider,
 	Container,
+	fuzzyFilter,
 	isViewportTUI,
 	ProcessTerminal,
 	Spacer,
@@ -35,7 +37,7 @@ import { reportBug } from "./bug-report-flow.ts";
 import { type ChatViewport, createChatViewport } from "./chat-viewport.ts";
 import { AttachClient, type ClientIdentity, type RequestOptions } from "./client.ts";
 import { copyToClipboard, readClipboardFilePaths, readClipboardText } from "./clipboard.ts";
-import { extensionForImageMimeType, readClipboardImage } from "./clipboard-image.ts";
+import { readClipboardImage } from "./clipboard-image.ts";
 import { CLIENT_SLASH_COMMANDS, type CommandHost, executeCommand, parseCommandInput } from "./commands/index.ts";
 import { ExtensionWidgetContainer } from "./components/extension-widget-container.ts";
 import { FooterComponent, parseFooterState } from "./components/footer.ts";
@@ -63,8 +65,18 @@ import {
 	handleExtensionUIRequest,
 } from "./extension-ui.ts";
 import { editInExternalEditor } from "./external-editor.ts";
+import { loadInputHistory, saveInputHistory } from "./history.ts";
 import type { AppKeybinding } from "./keybindings.ts";
 import { KeybindingsManager } from "./keybindings-manager.ts";
+import { createMermaidMarkdownTransformer } from "./mermaid.ts";
+import {
+	extractImageMarkers,
+	imageMarkerIds,
+	parseImageFilePaths,
+	preparePromptImage,
+	readImageFile,
+	toImageContent,
+} from "./prompt-images.ts";
 import { createInteractiveTui } from "./renderer.ts";
 import {
 	openModelSelector,
@@ -169,6 +181,11 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	const liveArea = new Container();
 	const queueRows = new Container();
 	liveArea.addChild(queueRows);
+	const pendingImagesRow = new Text("", 1, 0);
+	liveArea.addChild(pendingImagesRow);
+	let nextImageId = 1;
+	let imageWidthCells = 80;
+	const pendingImages = new Map<number, { image: ImageContent; label: string }>();
 	const sessionCommands = new Set<string>();
 	const keybindings =
 		options.agentDir === undefined ? new KeybindingsManager() : KeybindingsManager.create(options.agentDir);
@@ -177,6 +194,8 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		transcript.addChild(new Text(theme.fg("muted", text)));
 		tui.requestRender();
 	};
+	let doubleEscapeAction: WireDoubleEscapeAction = "tree";
+	const historyPath = options.agentDir === undefined ? undefined : join(options.agentDir, "input-history.json");
 	const actions: Partial<Record<AppKeybinding, () => void>> = {
 		"app.thinking.cycle": () => void cycleThinking(),
 		"app.model.cycleForward": () => void cycleModel("forward"),
@@ -191,7 +210,16 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			tui.requestRender();
 		},
 		"app.message.dequeue": () => void dequeue(),
-		"app.message.copy": () => void runClientCommand("/copy"),
+		"app.message.copy": () => {
+			if (tui.mode === "fullscreen" && tui.hasActiveSelection()) {
+				void tui.copyActiveSelectionToClipboard().then((copied) => {
+					if (copied) addNote("Copied selection to clipboard.");
+					tui.requestRender();
+				});
+				return;
+			}
+			void runClientCommand("/copy");
+		},
 		"app.session.new": () => void runClientCommand("/new"),
 		"app.session.fork": () => void runClientCommand("/fork"),
 		"app.session.resume": () => void runClientCommand("/resume"),
@@ -207,13 +235,29 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				void handleSubmission(text);
 			},
 			onFollowUp: (text) => {
-				client.send({ type: "follow_up", message: text });
+				const { message, images } = takePromptImages(text);
+				client.send({
+					type: "follow_up",
+					message: message || (images.length > 0 ? "See attached images." : ""),
+					...(images.length > 0 ? { images } : {}),
+				});
+				syncPendingImages();
 			},
 			onPasteImage: () => {
 				void pasteFromClipboard();
 			},
+			onPasteText: (text) => {
+				const paths = parseImageFilePaths(text);
+				if (paths === null) return false;
+				void attachImageFiles(paths);
+				return true;
+			},
 			onDetach: () => {
 				detachClient();
+			},
+			getDoubleEscapeAction: () => doubleEscapeAction,
+			onDoubleEscape: (action) => {
+				void runClientCommand(action === "tree" ? "/tree" : "/fork");
 			},
 			onRestoreQueues: (restoreOptions) => {
 				void restoreQueues(restoreOptions).catch((error: unknown) => {
@@ -222,9 +266,16 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			},
 			isStreaming: () => client.current?.session.isStreaming === true,
 			actions,
+			onHistoryChange: (history) => {
+				if (historyPath !== undefined) saveInputHistory(historyPath, history);
+			},
 		},
 		{ embedWorkingStatus: true },
 	);
+	if (historyPath !== undefined) {
+		const savedHistory = loadInputHistory(historyPath);
+		for (let index = savedHistory.length - 1; index >= 0; index--) editor.addToHistory(savedHistory[index]);
+	}
 	let latestIndicator: RenderIndicator | undefined;
 	let shownIndicator: RenderIndicator | undefined;
 	let indicatorComponent: StatusIndicator | undefined;
@@ -253,7 +304,10 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		indicatorComponent?.invalidate();
 		tui.requestRender();
 	};
-	editor.onChange = () => updateBorderColor(client.current?.session.thinkingLevel ?? "off");
+	editor.onChange = () => {
+		updateBorderColor(client.current?.session.thinkingLevel ?? "off");
+		syncPendingImages();
+	};
 	updateBorderColor("off");
 	let settingsTheme: string | undefined;
 	const themeController = new InteractiveThemeController(tui, {
@@ -473,12 +527,78 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			}
 		},
 	};
+	/** Removes markers still present in the editor and updates the pending image chips line. */
+	function syncPendingImages(): void {
+		const activeIds = imageMarkerIds(editor.getText());
+		for (const id of [...pendingImages.keys()]) {
+			if (!activeIds.has(id)) pendingImages.delete(id);
+		}
+		const chips = [...pendingImages.entries()]
+			.filter(([id]) => activeIds.has(id))
+			.map(([id, entry]) => `[Image #${id}] ${entry.label}`);
+		pendingImagesRow.setText(chips.length > 0 ? theme.fg("muted", `Images: ${chips.join("  ")}`) : "");
+	}
+
+	/** Consumes the referenced pending images for a prompt and strips their markers from its text. */
+	function takePromptImages(text: string): { message: string; images: ImageContent[] } {
+		const { message, ids } = extractImageMarkers(text);
+		const images: ImageContent[] = [];
+		for (const id of ids) {
+			const entry = pendingImages.get(id);
+			if (entry !== undefined) images.push(entry.image);
+		}
+		if (ids.length > 0) {
+			for (const id of ids) pendingImages.delete(id);
+			editor.setText(editor.getText().replace(/\[Image #\d+\]/g, ""));
+			syncPendingImages();
+		}
+		return { message, images };
+	}
+
+	/** Inserts an image marker at the cursor and records the processed image as pending. */
+	function addPendingImage(prepared: Awaited<ReturnType<typeof preparePromptImage>>, label: string): void {
+		const id = nextImageId++;
+		pendingImages.set(id, { image: toImageContent(prepared), label });
+		const marker = `[Image #${id}]`;
+		const cursor = editor.getCursor();
+		const currentLine = editor.getText().split("\n")[cursor.line] ?? "";
+		const before = cursor.col > 0 ? currentLine[cursor.col - 1] : "";
+		const after = currentLine[cursor.col];
+		const leading = before && !/\s/.test(before) ? " " : "";
+		const trailing = after && !/\s/.test(after) ? " " : "";
+		editor.insertTextAtCursor(`${leading}${marker}${trailing}`);
+		syncPendingImages();
+		tui.requestRender();
+	}
+
+	async function attachImage(bytes: Uint8Array, mimeType: string, label: string): Promise<void> {
+		try {
+			const prepared = await preparePromptImage(bytes, mimeType, imageWidthCells);
+			addPendingImage(prepared, label);
+		} catch (error) {
+			addNote(`Could not attach image: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+
+	async function attachImageFiles(paths: readonly string[]): Promise<void> {
+		for (const path of paths) {
+			const file = readImageFile(path);
+			if (file === null) continue;
+			await attachImage(file.bytes, file.mimeType, basename(path));
+		}
+	}
+
 	/** Sends a submission through the command layer; only prompts reach the session as prompts. */
 	async function handleSubmission(text: string): Promise<void> {
 		editor.addToHistory(text);
-		const outcome = await executeCommand(parseCommandInput(text), host);
+		const { message: promptText, images } = takePromptImages(text);
+		const outcome = await executeCommand(parseCommandInput(promptText), host);
 		if (outcome.kind === "prompt") {
-			client.send({ type: "prompt", message: outcome.text });
+			client.send({
+				type: "prompt",
+				message: outcome.text || (images.length > 0 ? "See attached images." : ""),
+				...(images.length > 0 ? { images } : {}),
+			});
 			return;
 		}
 		if (outcome.kind === "detach") {
@@ -490,7 +610,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		}
 	}
 
-	/** Ctrl+V: clipboard files become paths, clipboard images a temp image path, text lands as typed. */
+	/** Ctrl+V: clipboard files become image attachments where possible, otherwise paths; images attach directly. */
 	async function pasteFromClipboard(): Promise<void> {
 		try {
 			const filePaths = await readClipboardFilePaths();
@@ -498,9 +618,12 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				if (filePaths.some((filePath) => /\p{Cc}/u.test(filePath))) {
 					throw new Error("Clipboard file path contains control characters");
 				}
-				const paths = editor.getText().trimStart().startsWith("!")
-					? filePaths.map(quoteIfNeeded).join(" ")
-					: filePaths.join("\n");
+				const bashMode = editor.getText().trimStart().startsWith("!");
+				if (!bashMode && filePaths.every((filePath) => readImageFile(filePath) !== null)) {
+					await attachImageFiles(filePaths);
+					return;
+				}
+				const paths = bashMode ? filePaths.map(quoteIfNeeded).join(" ") : filePaths.join("\n");
 				const cursor = editor.getCursor();
 				const currentLine = editor.getText().split("\n")[cursor.line] ?? "";
 				const characterBefore = cursor.col > 0 ? currentLine[cursor.col - 1] : "";
@@ -513,11 +636,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 			}
 			const image = await readClipboardImage();
 			if (image !== null) {
-				const extension = extensionForImageMimeType(image.mimeType) ?? "png";
-				const filePath = join(tmpdir(), `pi-clipboard-${randomUUID()}.${extension}`);
-				writeFileSync(filePath, Buffer.from(image.bytes));
-				editor.insertTextAtCursor(filePath);
-				tui.requestRender();
+				await attachImage(image.bytes, image.mimeType, "clipboard");
 				return;
 			}
 			const text = await readClipboardText();
@@ -681,13 +800,73 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 		for (const command of commands) {
 			sessionCommands.add(command.name);
 		}
+		const completeArgument = async (commandName: string, prefix: string): Promise<AutocompleteItem[] | null> => {
+			try {
+				switch (commandName) {
+					case "model": {
+						const { models } = await host.call({ type: "get_available_models" });
+						const candidates = models.map((model) => ({
+							search: `${model.provider}/${model.id} ${model.name ?? ""} ${model.provider}`,
+							item: {
+								value: `${model.provider}/${model.id}`,
+								label: model.name || model.id,
+								description: model.provider,
+							},
+						}));
+						return fuzzyFilter(candidates, prefix, (candidate) => candidate.search).map(
+							(candidate) => candidate.item,
+						);
+					}
+					case "thinking": {
+						const { levels } = await host.call({ type: "get_available_thinking_levels" });
+						return fuzzyFilter([...levels], prefix, (level) => level).map((level) => ({
+							value: level,
+							label: level,
+						}));
+					}
+					case "login": {
+						const { providers } = await host.call({ type: "get_login_providers" });
+						const candidates = providers
+							.filter((provider) => provider.hasLogin)
+							.map((provider) => ({
+								search: `${provider.id} ${provider.name} ${provider.methodName ?? ""}`,
+								item: {
+									value: provider.id,
+									label: provider.name,
+									...(provider.methodName ? { description: provider.methodName } : {}),
+								},
+							}));
+						return fuzzyFilter(candidates, prefix, (candidate) => candidate.search).map(
+							(candidate) => candidate.item,
+						);
+					}
+					default: {
+						const result = await host.call({
+							type: "get_argument_completions",
+							command: commandName,
+							argumentPrefix: prefix,
+						});
+						return result.items;
+					}
+				}
+			} catch {
+				return null;
+			}
+		};
 		const builtins = CLIENT_SLASH_COMMANDS.filter((command) => command.supported).map((command) => ({
 			name: command.name,
 			description: command.description,
 			...(command.argumentHint === undefined ? {} : { argumentHint: command.argumentHint }),
+			...(command.name === "model" || command.name === "thinking" || command.name === "login"
+				? { getArgumentCompletions: (prefix: string) => completeArgument(command.name, prefix) }
+				: {}),
+		}));
+		const sessionAutocompleteCommands = commands.map((command) => ({
+			...command,
+			getArgumentCompletions: (prefix: string) => completeArgument(command.name, prefix),
 		}));
 		const provider = new CombinedAutocompleteProvider(
-			[...builtins, ...commands],
+			[...builtins, ...sessionAutocompleteCommands],
 			client.current?.session.session.cwd ?? options.cwd,
 			options.fdPath ?? null,
 		);
@@ -749,20 +928,25 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 	let completionPrimed = false;
 	let startupPrimed = false;
 	const blobs = new BlobReader();
+	let mermaidRenderingMode: WireMermaidRenderingMode = "streaming";
 	const view = new TranscriptView({
 		container: transcript,
 		ui: tui,
 		cwd: options.cwd,
 		blobs,
+		markdownTransformers: [createMermaidMarkdownTransformer({ getMode: () => mermaidRenderingMode, theme })],
 	});
 	const applyInitialSettings = (settings: WireSettings): void => {
 		view.setHideThinkingBlock(settings.hideThinkingBlock);
 		view.setOutputPad(settings.outputPad);
 		view.setShowImages(settings.showImages);
 		view.setImageWidthCells(settings.imageWidthCells);
+		imageWidthCells = settings.imageWidthCells;
 		editor.setPaddingX(settings.editorPaddingX);
 		editor.setAutocompleteMaxVisible(settings.autocompleteMaxVisible);
 		currentQuietStartup = settings.quietStartup;
+		mermaidRenderingMode = settings.mermaidRenderingMode;
+		doubleEscapeAction = settings.doubleEscapeAction;
 		fullscreenExitOutput = settings.fullscreenExitOutput;
 		tui.setShowHardwareCursor(settings.showHardwareCursor);
 		tui.setClearOnShrink(settings.clearOnShrink);
@@ -788,6 +972,7 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				break;
 			case "image_width_cells":
 				view.setImageWidthCells(change.value);
+				imageWidthCells = change.value;
 				break;
 			case "quiet_startup":
 				currentQuietStartup = change.value;
@@ -816,6 +1001,13 @@ export async function runAttachedClient(options: RunAttachedClientOptions): Prom
 				break;
 			case "fullscreen_exit_output":
 				fullscreenExitOutput = change.value;
+				break;
+			case "mermaid_rendering_mode":
+				mermaidRenderingMode = change.value;
+				tui.invalidate();
+				break;
+			case "double_escape_action":
+				doubleEscapeAction = change.value;
 				break;
 			case "tui_mode":
 				if (change.value !== tui.mode) {
