@@ -63,7 +63,6 @@ export async function openSettingsSelector(tui: TUI, ctx: SettingsSelectorContex
 		onSteeringModeChange: (value) => send({ key: "steering_mode", value }),
 		onFollowUpModeChange: (value) => send({ key: "follow_up_mode", value }),
 		onTransportChange: (value) => send({ key: "transport", value }),
-		onSessionShareDestinationChange: (value) => send({ key: "session_share_destination", value }),
 		onHttpIdleTimeoutMsChange: (value) => send({ key: "http_idle_timeout_ms", value }),
 		onCacheWarmingModeChange: (value) => send({ key: "cache_warming_mode", value }),
 		onModelThinkingLevelChange: (provider, modelId, level) =>

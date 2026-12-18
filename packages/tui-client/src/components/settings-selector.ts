@@ -12,7 +12,6 @@ import {
 	type WireModel,
 	type WireNoticeSettings,
 	type WireQuietStartup,
-	type WireSessionShareDestination,
 	type WireSettings,
 	type WireTransportSetting,
 	type WireTuiMode,
@@ -76,7 +75,6 @@ export interface SettingsCallbacks {
 	onSteeringModeChange: (mode: "all" | "one-at-a-time") => void;
 	onFollowUpModeChange: (mode: "all" | "one-at-a-time") => void;
 	onTransportChange: (transport: WireTransportSetting) => void;
-	onSessionShareDestinationChange: (destination: WireSessionShareDestination) => void;
 	onHttpIdleTimeoutMsChange: (timeoutMs: number) => void;
 	onCacheWarmingModeChange: (mode: WireCacheWarmingMode) => void;
 	onModelThinkingLevelChange: (provider: string, modelId: string, level: ThinkingLevel) => void;
@@ -507,14 +505,6 @@ export class SettingsSelectorComponent extends Container {
 				values: ["sse", "websocket", "websocket-cached", "auto"],
 			},
 			{
-				id: "share-destination",
-				label: "Session share destination",
-				description:
-					"Where to upload sessions with /share (auto prefers Radius when authenticated, otherwise GitHub Gist)",
-				currentValue: config.sessionShareDestination,
-				values: ["auto", "gist", "radius"],
-			},
-			{
 				id: "http-idle-timeout",
 				label: "HTTP idle timeout",
 				description:
@@ -909,9 +899,6 @@ export class SettingsSelectorComponent extends Container {
 						break;
 					case "transport":
 						callbacks.onTransportChange(newValue as WireTransportSetting);
-						break;
-					case "share-destination":
-						callbacks.onSessionShareDestinationChange(newValue as WireSessionShareDestination);
 						break;
 					case "http-idle-timeout": {
 						const choice = HTTP_IDLE_TIMEOUT_CHOICES.find((item) => item.label === newValue);

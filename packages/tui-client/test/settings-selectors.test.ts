@@ -23,7 +23,6 @@ function settings(overrides: Partial<WireSettings> = {}): WireSettings {
 		steeringMode: "one-at-a-time",
 		followUpMode: "one-at-a-time",
 		transport: "auto",
-		sessionShareDestination: "auto",
 		httpIdleTimeoutMs: 300_000,
 		cacheWarmingMode: "off",
 		thinkingLevel: "high",

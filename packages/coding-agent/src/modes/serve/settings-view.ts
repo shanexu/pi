@@ -35,7 +35,6 @@ export function buildSettingsView(session: AgentSession): WireSettings {
 		steeringMode: session.steeringMode,
 		followUpMode: session.followUpMode,
 		transport: settings.getTransport(),
-		sessionShareDestination: settings.getSessionShareDestination(),
 		httpIdleTimeoutMs: settings.getHttpIdleTimeoutMs(),
 		cacheWarmingMode: settings.getCacheWarmingMode(),
 		thinkingLevel: settings.getDefaultThinkingLevel() ?? DEFAULT_THINKING_LEVEL,
@@ -98,9 +97,6 @@ export function applySettingChange(session: AgentSession, change: SettingChange)
 		case "transport":
 			settings.setTransport(change.value);
 			session.agent.transport = change.value;
-			break;
-		case "session_share_destination":
-			settings.setSessionShareDestination(change.value);
 			break;
 		case "http_idle_timeout_ms":
 			settings.setHttpIdleTimeoutMs(change.value);

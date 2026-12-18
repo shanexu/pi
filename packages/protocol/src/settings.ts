@@ -7,7 +7,6 @@ import type { WireModel } from "./model.ts";
 
 export type WireSteeringMode = "all" | "one-at-a-time";
 export type WireTransportSetting = "auto" | "sse" | "websocket" | "websocket-cached";
-export type WireSessionShareDestination = "auto" | "gist" | "radius";
 export type WireCacheWarmingMode = "off" | "streaming" | "idle";
 export type WireDefaultProjectTrust = "ask" | "always" | "never";
 export type WireQuietStartup = boolean | "header";
@@ -65,7 +64,6 @@ export interface WireSettings {
 	steeringMode: WireSteeringMode;
 	followUpMode: WireSteeringMode;
 	transport: WireTransportSetting;
-	sessionShareDestination: WireSessionShareDestination;
 	httpIdleTimeoutMs: number;
 	cacheWarmingMode: WireCacheWarmingMode;
 	thinkingLevel: ThinkingLevel;
@@ -107,7 +105,6 @@ export type SettingChange =
 	| { key: "steering_mode"; value: WireSteeringMode }
 	| { key: "follow_up_mode"; value: WireSteeringMode }
 	| { key: "transport"; value: WireTransportSetting }
-	| { key: "session_share_destination"; value: WireSessionShareDestination }
 	| { key: "http_idle_timeout_ms"; value: number }
 	| { key: "cache_warming_mode"; value: WireCacheWarmingMode }
 	| { key: "model_thinking_level"; provider: string; modelId: string; level: ThinkingLevel }
